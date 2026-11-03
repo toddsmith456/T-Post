@@ -114,11 +114,16 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            // 0.1.0 ships UNMINIFIED: R8+resource shrinking cannot be run
+            // reproducibly on small (2 GiB) build hosts, and an unobfuscated
+            // release is easier for users to audit against the published
+            // source. Upstream's proguard-rules.pro is kept in the repo so a
+            // future minified build can re-enable this trivially:
+            //   isMinifyEnabled = true
+            //   isShrinkResources = true
+            //   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
         create("beta") {
             initWith(getByName("release"))

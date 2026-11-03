@@ -1,0 +1,99 @@
+package social.tbone
+
+import android.app.Application
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import social.tbone.BuildConfig
+import social.tbone.di.ImageClientProvider
+import social.tbone.logging.CrashRecorder
+import social.tbone.logging.FileLoggingTree
+import social.tbone.logging.LOG_FILE_NAME
+import social.tbone.nostr.identity.Phrase
+import social.tbone.nostr.relay.RelayConnection
+import social.tbone.settings.AppSettings
+import social.tbone.settings.OrbotHelper
+import social.tbone.settings.OrbotStatus
+import social.tbone.settings.UiTheme
+import social.tbone.ui.theme.BonyColors
+import social.tbone.ui.theme.parseHexColor
+import timber.log.Timber
+import java.io.File
+import javax.inject.Inject
+
+@HiltAndroidApp
+class BonyApp : Application() {
+
+    @Inject lateinit var appSettings: AppSettings
+    @Inject lateinit var applicationScope: CoroutineScope
+
+    override fun onCreate() {
+        super.onCreate()
+
+        val logFile = File(filesDir, "logs/$LOG_FILE_NAME")
+
+        if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
+        Timber.plant(FileLoggingTree(logFile))
+        Thread.setDefaultUncaughtExceptionHandler(
+            CrashRecorder(File(filesDir, "logs/last-crash.log"), Thread.getDefaultUncaughtExceptionHandler()),
+        )
+
+        Phrase.init(this)
+
+        // Apply the persisted theme mode + accent as soon as DataStore emits,
+        // so the very first frame renders with the user's palette.
+        // When the user has chosen Youniversal we leave BonyColors alone — the
+        // Youniversal composition will mirror its scheme into BonyColors via
+        // ThemeHost's LaunchedEffect so legacy BonyColors usages stay in sync.
+        applicationScope.launch {
+            combine(appSettings.uiTheme, appSettings.themeMode, appSettings.accentColor) { uiTheme, mode, accent -> Triple(uiTheme, mode, accent) }
+                .collect { (uiTheme, mode, accent) ->
+                    if (uiTheme == UiTheme.BONY) {
+                        BonyColors.applyMode(mode)
+                        BonyColors.setAccent(parseHexColor(accent))
+                    }
+                }
+        }
+
+        // One-time cache hygiene on every cold start (Option A): prune
+        // leaked transients older than 7 days + stale .part files. This is
+        // I/O-light and idempotent; users see the "3 GB cache" shrink after
+        // the next launch without any data loss.
+        applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                social.tbone.util.CacheCleaner.cleanup(this@BonyApp)
+            } catch (_: Exception) { }
+        }
+
+        // Keep Coil's image loader in sync with Tor + lightweight cache toggle.
+        // Lightweight = 64 MB cap; otherwise Coil default (~250 MB).
+        applicationScope.launch {
+            combine(appSettings.torEnabled, appSettings.imageCacheLightweight) { tor, lightweight -> tor to lightweight }
+                .collect { (useTor, lightweight) ->
+                val status = if (useTor) OrbotHelper.getStatus(this@BonyApp) else null
+                val connected = status as? OrbotStatus.InstalledAndConnected
+                val client = RelayConnection.buildClient(
+                    useTor = useTor,
+                    proxyType = connected?.proxyType ?: java.net.Proxy.Type.HTTP,
+                    torPort = connected?.port ?: 8118,
+                )
+                ImageClientProvider.update(client)
+                Coil.setImageLoader(
+                    ImageLoader.Builder(this@BonyApp)
+                        .okHttpClient(client)
+                        .diskCache {
+                            DiskCache.Builder()
+                                .directory(this@BonyApp.cacheDir.resolve("image_cache"))
+                                .maxSizeBytes(if (lightweight) 64L * 1024 * 1024 else 250L * 1024 * 1024)
+                                .build()
+                        }
+                        .build()
+                )
+            }
+        }
+    }
+}

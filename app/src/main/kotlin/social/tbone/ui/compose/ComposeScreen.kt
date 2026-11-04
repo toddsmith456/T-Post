@@ -254,9 +254,21 @@ fun ComposeScreen(
                     textInitialized = false
                     viewModel.resetAfterPublish()
                     exitComposeOnce()
+                    exitGate.reset()
                 }
             }
         }
+    }
+
+    // The WRITE tab is a root destination in T-Post, so "×" discards the draft
+    // and re-arms the composer rather than popping a back stack that is not
+    // there. onExit still runs for hosts that do navigate (e.g. deep links).
+    fun discardDraft() {
+        fieldValue = TextFieldValue("")
+        textInitialized = false
+        viewModel.resetAfterPublish()
+        exitComposeOnce()
+        exitGate.reset()
     }
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -300,7 +312,7 @@ fun ComposeScreen(
                     text = "×",
                     style = BonyType.body.copy(color = BonyColors.TextMute),
                     modifier = if (!uiState.isPublishing)
-                        Modifier.clickable { exitComposeOnce() }
+                        Modifier.clickable { discardDraft() }
                     else Modifier,
                 )
                 Spacer(Modifier.width(8.dp))

@@ -13,4 +13,13 @@ internal class ComposeExitGate {
     fun runOnce(action: () -> Unit) {
         if (handled.compareAndSet(false, true)) action()
     }
+
+    /**
+     * T-Post's writer lives on as the WRITE tab, so it has to be able to run
+     * again after a publish or a discarded draft instead of locking itself out
+     * after the first one.
+     */
+    fun reset() {
+        handled.set(false)
+    }
 }

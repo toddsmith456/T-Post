@@ -35,12 +35,13 @@ why they comply.
 
 ## Scope
 
-T-Post is deliberately minimal: **writing is the only feature**, plus the
-privacy toolbox that guards it. Two things are permanent:
+T-Post is deliberately minimal: **Blossom is the only feature**, plus the
+privacy toolbox that guards it. Three things are permanent:
 
 - No mini-app runtime (no WebView-based app player) may be added back. Run
   `./scripts/no-webxdc-check.sh`; CI runs it too.
-- The composer stays the landing screen. There is no timeline to fall back to.
+- The MEDIA tab stays the landing screen. There is no timeline and no note
+  composer to fall back to: files go to Blossom and you copy the link.
 
 ## License
 

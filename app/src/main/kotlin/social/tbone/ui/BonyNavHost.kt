@@ -37,7 +37,7 @@ import social.tbone.security.AppLockManager
 import social.tbone.ui.components.BonyBottomBar
 import social.tbone.ui.components.BottomTab
 import social.tbone.ui.components.LocalUiDeclutter
-import social.tbone.ui.compose.ComposeScreen
+import social.tbone.ui.media.gallery.MediaGalleryScreen
 import social.tbone.ui.lock.PinLockScreen
 import social.tbone.ui.lock.PinSetupScreen
 import social.tbone.ui.media.LocalAnimatedAvatars
@@ -59,7 +59,7 @@ import social.tbone.ui.theme.ThemeViewModel
 import javax.inject.Inject
 
 private const val ROUTE_ONBOARDING        = "onboarding"
-private const val ROUTE_WRITE             = "write"
+private const val ROUTE_MEDIA             = "media"
 private const val ROUTE_SETTINGS          = "settings"
 private const val ROUTE_CONTENT_FILTERS   = "content_filters"
 private const val ROUTE_SCREEN_TIME       = "screen_time_settings"
@@ -125,7 +125,7 @@ fun BonyNavHost() {
             }
         }
         is StartupState.Ready -> {
-            val start = if ((startupState as StartupState.Ready).hasAccount) ROUTE_WRITE else ROUTE_ONBOARDING
+            val start = if ((startupState as StartupState.Ready).hasAccount) ROUTE_MEDIA else ROUTE_ONBOARDING
 
             CompositionLocalProvider(
                 LocalUiDeclutter provides uiDeclutter,
@@ -140,18 +140,18 @@ fun BonyNavHost() {
                     composable(ROUTE_ONBOARDING) {
                         OnboardingScreen(
                             onAccountAdded = {
-                                navController.navigate(ROUTE_WRITE) {
+                                navController.navigate(ROUTE_MEDIA) {
                                     popUpTo(ROUTE_ONBOARDING) { inclusive = true }
                                 }
                             }
                         )
                     }
-                    composable(ROUTE_WRITE) {
-                        // The writer is the app's main function: it owns the
-                        // WRITE tab with the shared bottom bar below it.
-                        WithBottomBar(current = BottomTab.WRITE, navController = navController) {
-                            ComposeScreen(
-                                onExit = { /* root tab — nothing to pop */ },
+                    composable(ROUTE_MEDIA) {
+                        // The gallery is the app's main function: it owns the
+                        // MEDIA tab with the shared bottom bar below it.
+                        WithBottomBar(current = BottomTab.MEDIA, navController = navController) {
+                            MediaGalleryScreen(
+                                onOpenBlossomSettings = { navController.navigate(ROUTE_BLOSSOM) },
                             )
                         }
                     }
@@ -207,7 +207,7 @@ fun BonyNavHost() {
                     composable(ROUTE_ADD_ACCOUNT) {
                         OnboardingScreen(
                             onAccountAdded = {
-                                navController.navigate(ROUTE_WRITE) {
+                                navController.navigate(ROUTE_MEDIA) {
                                     popUpTo(navController.graph.findStartDestination().id) { inclusive = false }
                                 }
                             }
@@ -348,7 +348,7 @@ class StealthGateViewModel @Inject constructor(
 
 /** Route for each bottom-bar tab. */
 private fun routeFor(tab: BottomTab): String = when (tab) {
-    BottomTab.WRITE -> ROUTE_WRITE
+    BottomTab.MEDIA -> ROUTE_MEDIA
     BottomTab.SETTINGS -> ROUTE_SETTINGS
 }
 

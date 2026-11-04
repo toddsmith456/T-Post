@@ -44,6 +44,7 @@ object DatabaseModule {
                 AppDatabase.MIGRATION_14_15,
                 AppDatabase.MIGRATION_15_16,
                 AppDatabase.MIGRATION_16_17,
+                AppDatabase.MIGRATION_17_18,
             )
             .build()
 
@@ -82,4 +83,7 @@ object DatabaseModule {
 
     @Provides
     fun provideDecoyNoteAttachmentDao(db: AppDatabase): social.tbone.db.DecoyNoteAttachmentDao = db.decoyNoteAttachmentDao()
+
+    @Provides
+    fun provideBlossomBlobDao(db: AppDatabase): social.tbone.db.BlossomBlobDao = db.blossomBlobDao()
 }

@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +38,7 @@ import social.tbone.ui.theme.appCornerShape
  * a feed. The mini-app tab this fork inherited from upstream is gone.
  */
 enum class BottomTab(val label: String, val icon: ImageVector) {
-    WRITE("WRITE", Icons.Outlined.Edit),
+    MEDIA("MEDIA", Icons.Outlined.PhotoLibrary),
     SETTINGS("SETTINGS", Icons.Outlined.Settings),
 }
 
@@ -96,22 +96,14 @@ fun BonyBottomBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = contentColor,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        if (isActive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(4.dp)
-                                    .background(BonyColors.Accent, CircleShape),
-                            )
-                        }
-                    }
+                    // No active-tab dot: the accent border + label already say
+                    // which tab is selected, and the dot read as a notification.
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = contentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
                     if (!compact) {
                         Text(text = tab.label, style = BonyType.caption.copy(color = contentColor))
                     }

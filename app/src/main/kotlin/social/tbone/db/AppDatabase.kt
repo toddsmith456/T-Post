@@ -21,8 +21,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DecoyNoteEntity::class,
         DecoyNoteFolderEntity::class,
         DecoyNoteAttachmentEntity::class,
+        BlossomBlobEntity::class,
     ],
-    version = 17,
+    version = 18,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -37,6 +38,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun decoyNoteDao(): DecoyNoteDao
     abstract fun decoyNoteFolderDao(): DecoyNoteFolderDao
     abstract fun decoyNoteAttachmentDao(): DecoyNoteAttachmentDao
+    abstract fun blossomBlobDao(): BlossomBlobDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -239,6 +241,35 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_decoy_note_attachments_noteId " +
                         "ON decoy_note_attachments (noteId)"
+                )
+            }
+        }
+
+        /**
+         * v18 — the MEDIA tab's Blossom index.
+         *
+         * T-Post's only output is a Blossom blob, so the gallery needs a local
+         * record of what was uploaded where: URL, hash, size, name and MIME.
+         * The bytes never live in the database.
+         */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `blossom_blobs` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`accountPubkey` TEXT NOT NULL, `url` TEXT NOT NULL, " +
+                        "`server` TEXT NOT NULL, `sha256` TEXT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `mime` TEXT NOT NULL, " +
+                        "`size` INTEGER NOT NULL, `extension` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_blossom_blobs_accountPubkey " +
+                        "ON blossom_blobs (accountPubkey)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_blossom_blobs_sha256 " +
+                        "ON blossom_blobs (sha256)"
                 )
             }
         }

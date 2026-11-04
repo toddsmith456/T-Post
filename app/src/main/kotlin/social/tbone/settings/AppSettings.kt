@@ -113,6 +113,11 @@ class AppSettings @Inject constructor(
         private val BLOSSOM_DEFAULT_SERVER = stringPreferencesKey("blossom_default_server")
         private val BLOSSOM_COMPRESS = booleanPreferencesKey("blossom_compress")
         private val BLOSSOM_AUDIO_COMPRESS = booleanPreferencesKey("blossom_audio_compress")
+        private val BLOSSOM_POOL_SEEDED = intPreferencesKey("blossom_pool_seeded")
+        // MEDIA gallery layout: how the file manager last sorted and displayed.
+        private val MEDIA_SORT = stringPreferencesKey("media_sort")
+        private val MEDIA_SORT_DESC = booleanPreferencesKey("media_sort_desc")
+        private val MEDIA_LAYOUT = stringPreferencesKey("media_layout")
         // Monero xaps.
         private val LIGHTNING_ZAPS_ENABLED = booleanPreferencesKey("lightning_zaps_enabled")
         private val MONERO_XAPS_ENABLED = booleanPreferencesKey("monero_xaps_enabled")
@@ -148,12 +153,41 @@ class AppSettings @Inject constructor(
         private val NOTEPAD_FRONT_ENABLED = booleanPreferencesKey("notepad_front_enabled")
         private val NOTEPAD_FRONT_DISCLAIMER_SHOWN = booleanPreferencesKey("notepad_front_disclaimer_shown")
 
-        /** The three default Blossom servers, always available unless disabled. */
+        /**
+         * The default Blossom pool — public, widely mirrored servers that accept
+         * open uploads. Seeded into every install and merged once into installs
+         * that still carry the old three-server list (see
+         * [BLOSSOM_POOL_VERSION]); the user can disable or remove any of them in
+         * Settings → Blossom.
+         */
         val BLOSSOM_DEFAULTS = setOf(
             "https://nostr.download",
+            "https://blossom.nostr.build",
+            "https://blossom.band",
+            "https://cdn.nostrcheck.me",
+            "https://nostrcheck.me",
+            "https://cdn.satellite.earth",
+            "https://blosstr.com",
+            "https://blossom.azzamo.media",
+            "https://nostrmedia.com",
+            "https://blossomservers.com",
+            "https://blossom.primal.net",
+            "https://void.cat",
+            "https://files.sovbit.host",
+            "https://image.nostr.build",
+            "https://media.nostr.band",
+            "https://nostpic.com",
             "https://blossom.data.haus",
             "https://blossom.ditto.pub",
         )
+
+        /**
+         * Bumped whenever [BLOSSOM_DEFAULTS] gains servers. Installations that
+         * stored the previous pool get the new ones merged in exactly once, so
+         * a fresh default can never be silently shadowed by an old save — nor
+         * re-added after the user removed it.
+         */
+        const val BLOSSOM_POOL_VERSION = 2
 
         /** Default relays for the Global feed — as requested. */
         val GLOBAL_RELAY_DEFAULTS = setOf(
@@ -345,6 +379,18 @@ class AppSettings @Inject constructor(
     private val _blossomAudioCompress = MutableStateFlow(false)
     val blossomAudioCompress = _blossomAudioCompress.asStateFlow()
 
+    /** MEDIA gallery: sort key id ("date", "name", "size", "type"). */
+    private val _mediaSort = MutableStateFlow("date")
+    val mediaSort = _mediaSort.asStateFlow()
+
+    /** MEDIA gallery: descending order flag. */
+    private val _mediaSortDescending = MutableStateFlow(true)
+    val mediaSortDescending = _mediaSortDescending.asStateFlow()
+
+    /** MEDIA gallery: "grid" or "list". */
+    private val _mediaLayout = MutableStateFlow("grid")
+    val mediaLayout = _mediaLayout.asStateFlow()
+
 
     private val _lightningZapsEnabled = MutableStateFlow(true)
     val lightningZapsEnabled = _lightningZapsEnabled.asStateFlow()
@@ -459,12 +505,34 @@ class AppSettings @Inject constructor(
                     ?.mapNotNull { BlossomServerUrl.normalize(it) }
                     ?.toSet()
                     .orEmpty()
-                _blossomServers.value = storedServers.ifEmpty { BLOSSOM_DEFAULTS }
+                // One-time merge of newly added default servers. A user who
+                // deliberately removed a server keeps it removed: the seed runs
+                // once per pool version, not on every start.
+                val seededPool = prefs[BLOSSOM_POOL_SEEDED] ?: 0
+                val mergedServers = if (seededPool < BLOSSOM_POOL_VERSION) {
+                    storedServers + BLOSSOM_DEFAULTS
+                } else {
+                    storedServers
+                }
+                _blossomServers.value = mergedServers.ifEmpty { BLOSSOM_DEFAULTS }
+                if (seededPool < BLOSSOM_POOL_VERSION) {
+                    // Persist from a sibling coroutine: editing the same DataStore
+                    // from inside its own collector is a deadlock hazard.
+                    scope.launch {
+                        dataStore.edit {
+                            it[BLOSSOM_SERVERS] = mergedServers
+                            it[BLOSSOM_POOL_SEEDED] = BLOSSOM_POOL_VERSION
+                        }
+                    }
+                }
                 _blossomDefaultServer.value =
                     prefs[BLOSSOM_DEFAULT_SERVER]?.let { BlossomServerUrl.normalize(it) }
                         ?.takeIf { it in storedServers }
                 _blossomCompress.value = prefs[BLOSSOM_COMPRESS] ?: true
                 _blossomAudioCompress.value = prefs[BLOSSOM_AUDIO_COMPRESS] ?: false
+                _mediaSort.value = prefs[MEDIA_SORT] ?: "date"
+                _mediaSortDescending.value = prefs[MEDIA_SORT_DESC] ?: true
+                _mediaLayout.value = prefs[MEDIA_LAYOUT] ?: "grid"
                 _lightningZapsEnabled.value = prefs[LIGHTNING_ZAPS_ENABLED] ?: true
                 _moneroXapsEnabled.value = prefs[MONERO_XAPS_ENABLED] ?: false
                 _screenTimeEnabled.value = prefs[SCREEN_TIME_ENABLED] ?: false
@@ -743,6 +811,22 @@ class AppSettings @Inject constructor(
     suspend fun setBlossomAudioCompress(enabled: Boolean) {
         _blossomAudioCompress.value = enabled
         dataStore.edit { it[BLOSSOM_AUDIO_COMPRESS] = enabled }
+    }
+
+    // ── MEDIA gallery view state ─────────────────────────────────────────────
+
+    suspend fun setMediaSort(sortId: String, descending: Boolean) {
+        _mediaSort.value = sortId
+        _mediaSortDescending.value = descending
+        dataStore.edit {
+            it[MEDIA_SORT] = sortId
+            it[MEDIA_SORT_DESC] = descending
+        }
+    }
+
+    suspend fun setMediaLayout(layoutId: String) {
+        _mediaLayout.value = layoutId
+        dataStore.edit { it[MEDIA_LAYOUT] = layoutId }
     }
 
     suspend fun setNoteMenuModerationEnabled(enabled: Boolean) {

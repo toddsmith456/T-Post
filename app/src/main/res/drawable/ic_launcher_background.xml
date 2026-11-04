@@ -1,19 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- T-Post adaptive-icon background: dark steel, lit from the top. -->
+<!-- T-Post adaptive-icon background: the original T-Bone black. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M0,0h108v108h-108z">
-        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt" name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="54"
-                android:centerY="41"
-                android:gradientRadius="86"
-                android:startColor="#161C20"
-                android:endColor="#0A0A0A" />
-        </aapt:attr>
-    </path>
+    <path
+        android:fillColor="#000000"
+        android:pathData="M0,0h108v108h-108z" />
 </vector>

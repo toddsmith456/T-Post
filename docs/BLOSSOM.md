@@ -1,12 +1,13 @@
 # Blossom uploads — how they work in this fork
 
-Media (images, video, profile pictures/banners) is uploaded to
-[Blossom](https://github.com/hzrd149/blossom) servers. This document describes
-the implementation as rebuilt in 0.3.39 and how to verify it.
+Everything T-Post produces is a [Blossom](https://github.com/hzrd149/blossom)
+blob: there is no note, no event and no relay in the upload path. This document
+describes the upload machinery; [MEDIA.md](MEDIA.md) describes the gallery that
+sits on top of it.
 
-Nothing about the screens changed: the compose screen still shows the server
-chips ("random" + one per enabled server) and Settings → Blossom still lists,
-adds, defaults and disables servers.
+The upload panel (`+` on the MEDIA tab) shows the server chips ("AUTO" + one per
+enabled server) and Settings → Blossom lists, adds, defaults and disables
+servers.
 
 ---
 
@@ -51,7 +52,7 @@ Four more defects were fixed in the same pass:
 ## 2. How it works now
 
 ```
-ComposeScreen / ProfileEditScreen
+MediaUploadPanel (+ on the MEDIA tab) / ProfileEditScreen
         │  Uri
         ▼
 MediaProcessor            → PreparedMedia(file, mime, extension)
@@ -64,6 +65,19 @@ BlossomClient             → PUT <server>/upload (streamed, exact Content-Lengt
         │
         ▼
 BlossomUploadResult       → the server's own url, or <server>/<sha256>.<ext>
+        │
+        ▼
+BlossomLibrary            → records the blob in Room (blossom_blobs) for the
+                            MEDIA gallery, then deletes the staging file
+```
+
+Deleting goes the other way, from the gallery's per-file menu:
+
+```
+BlossomLibrary.requestDelete
+        │  BlossomAuth.header(type = delete, x = sha256, size = bytes)
+        ▼
+BlossomClient / OkHttp → DELETE <blob url>  (2xx ⇒ drop the row)
 ```
 
 | File | Responsibility |
@@ -76,6 +90,9 @@ BlossomUploadResult       → the server's own url, or <server>/<sha256>.<ext>
 | `media/blossom/BlossomUploadResult.kt` | Lenient parser for the BUD-02 blob descriptor |
 | `media/MediaProcessor.kt` | Prepares media and reports its true MIME type + extension |
 | `media/MimeTypes.kt` | MIME → extension mapping |
+| `media/BlossomLibrary.kt` | Upload + delete orchestration and the gallery's local index |
+| `media/FileKinds.kt` | Category/MIME decisions for the gallery glyphs (unit-tested) |
+| `media/MediaSort.kt` | Sorting rules for the gallery (unit-tested) |
 
 ### The authorization token
 
@@ -111,12 +128,11 @@ Two details are load-bearing and should not be "modernised":
 
 Every candidate server gets a `server` tag, so a single token authorizes the
 whole enabled pool. Failover therefore costs exactly **one signing prompt**,
-even with Amber/nsecBunker. Verified live: a multi-`server` token is accepted
-by all three default servers.
+even with Amber/nsecBunker.
 
 ### Server selection
 
-1. the server chosen on the compose screen,
+1. the server chosen in the upload panel (or the one recorded for a delete),
 2. the user's default (Settings → Blossom),
 3. every remaining enabled server, in random order.
 
@@ -141,7 +157,9 @@ server selection and the sha256 formatting (against a known reference vector).
 It signs a real token, uploads to `nostr.download`, `blossom.data.haus` and
 `blossom.ditto.pub` using the production `BlossomAuth` + `BlossomClient` code,
 then re-downloads the blob and asserts it is byte-identical with a matching
-SHA-256. Run it after any change to the upload path.
+SHA-256. Run it after any change to the upload path — the 18-server default
+pool in [MEDIA.md](MEDIA.md) is a candidate list, not a promise that every host
+is up today.
 
 ### Adding a server to the defaults
 

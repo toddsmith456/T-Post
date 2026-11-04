@@ -1,9 +1,11 @@
-# Privacy guarantee — T-Bone XDC
+# Privacy guarantee — T-Post
 
 > **This fork is 100% privacy-focused, forever. No Google services. No tracking. Ever.**
 
-This document is a binding rule for every contribution to this fork. If a
-change conflicts with it, the change does not merge.
+This document is a binding rule for every contribution to T-Post. If a change
+conflicts with it, the change does not merge. The sibling gate
+`scripts/no-webxdc-check.sh` enforces the one structural rule this fork adds on
+top: no mini-app runtime of any kind ships in the app.
 
 ## 1. What is banned (hard rules)
 
@@ -59,8 +61,11 @@ offline library, assume it is banned until proven otherwise in the PR.
 
 - Nostr account records and profile cache (DataStore / Room/SQLite), DataStore
   preferences, log file (`filesDir/logs/`).
-- Saved webxdc mini apps live under `filesDir/webxdc/` and never leave the
-  device. Mini apps run offline in a sandboxed WebView with no network access.
+- The stealth decoy vault (notes, checklists, folders) is encrypted on-device
+  with AES-256-GCM under an Android Keystore key. While the Notepad front is
+  enabled, only the decoy vault is composed — the real app is never drawn.
+- Media you attach to a post leaves the device only when you publish, and only
+  to the Blossom server you selected (see `docs/BLOSSOM.md`).
 - `allowBackup=false`. No cloud backup, no automatic upload anywhere.
 - Image fetches respect the Tor toggle; pasted/shared links are stripped of
   tracking parameters (`LinkCleaner`) and external links can be gated behind a

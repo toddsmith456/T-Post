@@ -1,8 +1,8 @@
 # Beta builds
 
 The `beta` branch is a testing integration branch. Its beta build has Android
-application ID `social.tbone.xdc.beta` and label `T-Bone XDC Beta`; production
-remains `social.tbone.xdc`. They install side by side with separate app data.
+application ID `social.tpost.beta` and label `T-Post Beta`; production
+remains `social.tpost`. They install side by side with separate app data.
 Beta APKs are Actions artifacts, not GitHub Releases, so the production release
 feed is unchanged. Do not point Obtanium's production source at beta artifacts
 or publish beta APKs as normal GitHub Releases.
@@ -20,7 +20,7 @@ A push to `beta` whose commit message contains `[build beta]`, or a manual
 
 ## What it produces
 
-`T-Bone-XDC-beta-<sha>.apk` + `SHA256SUMS.txt` uploaded as the
-`T-Bone-XDC-beta-<run number>` Actions artifact (retained 90 days). The
+`T-Post-beta-<sha>.apk` + `SHA256SUMS.txt` uploaded as the
+`T-Post-beta-<run number>` Actions artifact (retained 90 days). The
 workflow also builds and unit-tests the production release variant and checks
 that both APKs carry the expected package names and signatures.

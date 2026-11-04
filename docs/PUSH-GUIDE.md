@@ -1,19 +1,22 @@
-# Push guide — getting T-Bone XDC onto the repo
+# Push guide — getting T-Post onto the repo
 
-This fork's canonical home is a **git-over-nostr** repository on the ngit
-grasp server `relay.ngit.dev`, browsable at
-`https://gitworkshop.dev/<owner-npub>/relay.ngit.dev/T-Bone-XDC-`.
+T-Post's canonical home is a **git-over-nostr** repository (NIP-34) on the ngit
+grasp server `relay.ngit.dev`.
 
-- Clone URL: `nostr://<owner-npub>/relay.ngit.dev/T-Bone-XDC-`
-- HTTPS mirror (fetch): `https://relay.ngit.dev/<owner-npub>/T-Bone-XDC-.git`
+- Repository announcement: `naddr1qvzqqqrhnypzprs78ml0v5ymnm7y20vrtyy5pdhx24es04vt382lwr60s4rucmsfqy2hwumn8ghj76twv3jhstnwva5hgtnyv4mz7qgkwaehxw309aex2mrp0yhxummnw3ezumn9wshsqpj594gx7um5hhsqle`
+  (`30617`, identifier `T-Post`)
+- Owning npub: `npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8`
+- Clone URL: `nostr://npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post`
+- HTTPS mirror (fetch): `https://relay.ngit.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/T-Post.git`
+- Web UI: `https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post`
 
 ## What you need
 
 1. **ngit** (CLI + `git-remote-nostr` helper) — install from
    [gitworkshop.dev/ngit](https://gitworkshop.dev/ngit).
-2. A **Nostr key** for the contributor identity. The project's agent identity
-   is generated for this repo; the maintainer adds its `npub` to the
-   repository announcement's maintainers so its pushes are accepted.
+2. A **Nostr key** for the contributor identity, logged in with
+   `ngit account login -n <nsec>`. The key's `npub` must appear in the
+   repository announcement's `maintainers` tag, or the push is rejected.
 
 ## Setup (one-time)
 
@@ -22,12 +25,12 @@ grasp server `relay.ngit.dev`, browsable at
 export PATH="$PATH:/path/to/folder/with/git-remote-nostr"
 
 # add the nostr remote (keep any https mirror as a separate remote)
-git remote add origin 'nostr://<owner-npub>/relay.ngit.dev/T-Bone-XDC-'
+git remote add origin 'nostr://npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post'
 ```
 
-Sign-in to the remote with your key when prompted (or hand the key to git via
-config — see `ngit --customize`). **Never commit keys; never paste an nsec
-into the repository.**
+Log in once with `ngit account login -n <nsec>` (the secret is stored in
+ngit's own credential store, never in the repo). **Never commit keys; never
+paste an nsec into the repository.**
 
 ## Push
 
@@ -41,7 +44,7 @@ Notes (from real-world `git-remote-nostr` usage):
 - Pushes are rejected unless your nostr account is listed as a maintainer in
   the repository announcement. If `git push` reports success but nothing
   changed, verify with
-  `git ls-remote https://relay.ngit.dev/<owner-npub>/T-Bone-XDC-.git refs/heads/main`.
+  `git ls-remote https://relay.ngit.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/T-Post.git refs/heads/main`.
 - The source side of a push refspec must be a **ref name**; pushing a bare SHA
   fails. Push a branch.
 - `ngit init` replaces `origin` with a nostr remote — if you are only a

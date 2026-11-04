@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+    <defs><radialGradient id="bg" cx="50%" cy="38%" r="78%"><stop offset="0%" stop-color="#161C20"/><stop offset="100%" stop-color="#0A0A0A"/></radialGradient></defs>
+    <rect width="108" height="108" rx="23.76" fill="url(#bg)"/>
+    <line x1="6.00" y1="33.00" x2="102.00" y2="33.00" stroke="#3E8E33" stroke-width="4.80" stroke-linecap="butt"/>
+    <line x1="6.00" y1="33.00" x2="102.00" y2="33.00" stroke="#7FDE6B" stroke-width="3.00" stroke-linecap="butt"/>
+    <line x1="6.00" y1="50.00" x2="102.00" y2="50.00" stroke="#3E8E33" stroke-width="4.80" stroke-linecap="butt"/>
+    <line x1="6.00" y1="50.00" x2="102.00" y2="50.00" stroke="#7FDE6B" stroke-width="3.00" stroke-linecap="butt"/>
+    <polygon points="46.50,50.00 61.50,50.00 70.00,61.00 62.50,80.00 45.50,80.00 38.00,61.00" fill="#C3CCD5"/>
+    <polygon points="55.00,50.00 61.50,50.00 70.00,61.00 62.50,80.00 56.00,80.00 59.50,61.00" fill="#8B959F"/>
+    <polygon points="45.00,6.00 63.00,6.00 61.40,56.00 46.60,56.00" fill="#E4EAF0"/>
+    <polygon points="58.60,6.00 63.00,6.00 61.40,56.00 57.40,56.00" fill="#8B959F"/>
+    <polygon points="52.80,6.00 55.20,6.00 55.20,48.00 52.80,48.00" fill="#5D666F"/>
+    <polygon points="44.60,28.40 49.20,30.60 49.20,35.40 44.60,37.60" fill="#5D666F"/>
+    <polygon points="44.60,45.40 49.20,47.60 49.20,52.40 44.60,54.60" fill="#5D666F"/>
+    <polygon points="44.20,29.00 63.80,29.00 63.80,37.00 44.20,37.00" fill="#5D666F"/>
+    <polygon points="45.40,30.60 62.60,30.60 62.60,35.40 45.40,35.40" fill="#C3CCD5"/>
+    <polygon points="44.20,46.00 63.80,46.00 63.80,54.00 44.20,54.00" fill="#5D666F"/>
+    <polygon points="45.40,47.60 62.60,47.60 62.60,52.40 45.40,52.40" fill="#C3CCD5"/>
+    <line x1="20.10" y1="30.30" x2="23.90" y2="35.70" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="20.10" y1="35.70" x2="23.90" y2="30.30" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="84.10" y1="30.30" x2="87.90" y2="35.70" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="84.10" y1="35.70" x2="87.90" y2="30.30" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="20.10" y1="47.30" x2="23.90" y2="52.70" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="20.10" y1="52.70" x2="23.90" y2="47.30" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="84.10" y1="47.30" x2="87.90" y2="52.70" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+    <line x1="84.10" y1="52.70" x2="87.90" y2="47.30" stroke="#7FDE6B" stroke-width="1.50" stroke-linecap="round"/>
+</svg>

@@ -1,6 +1,10 @@
 package social.tbone.ui.settings
 
+import social.tbone.ui.components.AutoLockMinutesRow
 import social.tbone.ui.theme.appBorder
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,13 +32,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import social.tbone.account.Account
 import social.tbone.nostr.identity.Phrase
 import social.tbone.settings.AvatarMode
+import social.tbone.settings.ImageLoadMode
+import social.tbone.settings.VideoQuality
+import social.tbone.settings.ORBOT_ZAPSTORE_URL
 import social.tbone.settings.ThemeMode
 import social.tbone.settings.UiTheme
 import dev.youniversal.theme.YouniversalBackgroundStyle
@@ -61,9 +70,23 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onAddAccount: () -> Unit,
     onAccountManagement: () -> Unit,
+    onContentFilters: () -> Unit = {},
+    onPinSetup: () -> Unit = {},
+    onDuressPinSetup: () -> Unit = {},
+    onBlossom: () -> Unit = {},
     onProfileEdit: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
+    val torEnabled by viewModel.torEnabled.collectAsStateWithLifecycle()
+    val pinEnabled by viewModel.pinEnabled.collectAsStateWithLifecycle()
+    val duressPinEnabled by viewModel.duressPinEnabled.collectAsStateWithLifecycle()
+    val scrambleAppPinKeypad by viewModel.appPinKeypadScrambled.collectAsStateWithLifecycle()
+    val screenshotBlockEnabled by viewModel.screenshotBlockEnabled.collectAsStateWithLifecycle()
+    val clientTagEnabled by viewModel.clientTagEnabled.collectAsStateWithLifecycle()
+    val imageLoadMode by viewModel.imageLoadMode.collectAsStateWithLifecycle()
+    val videoQuality by viewModel.videoQuality.collectAsStateWithLifecycle()
+    val imageCacheLightweight by viewModel.imageCacheLightweight.collectAsStateWithLifecycle()
     val avatarMode by viewModel.avatarMode.collectAsStateWithLifecycle()
     val avatarAnimated by viewModel.avatarAnimated.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -72,6 +95,7 @@ fun SettingsScreen(
     val activeAccount by viewModel.activeAccount.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     var showAccentSheet by remember { mutableStateOf(false) }
+    var showNotepadPopup by remember { mutableStateOf(false) }
     val themeViewModel: ThemeViewModel = hiltViewModel()
     val youniversalState = themeViewModel.youniversalState
     val declutterEnabled by themeViewModel.uiDeclutterEnabled.collectAsStateWithLifecycle()
@@ -98,15 +122,31 @@ fun SettingsScreen(
             onCheckedChange = themeViewModel::setUiDeclutterEnabled,
         )
         Box(Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+        TorActiveStrip(torEnabled)
         SettingsAccountSection(
             activeAccount, onAddAccount, onAccountManagement,
             compact = declutterMode, expanded = sectionExpanded("account"),
             onToggle = { toggleSection("account") },
         )
-        SettingsProfileSection(
+        SettingsContentFiltersSection(
+            onContentFilters, compact = declutterMode, expanded = sectionExpanded("content"),
+            onToggle = { toggleSection("content") },
+        )
+        SettingsNoteActionsSection(
+            clientTagEnabled, viewModel,
+            compact = declutterMode, expanded = sectionExpanded("note_actions"),
+            onToggle = { toggleSection("note_actions") },
+        )
+        SettingsMediaSection(
+            viewModel = viewModel,
             onProfileEdit = onProfileEdit,
-            compact = declutterMode, expanded = sectionExpanded("profile"),
-            onToggle = { toggleSection("profile") },
+            onBlossom = onBlossom,
+            imageLoadMode = imageLoadMode,
+            videoQuality = videoQuality,
+            imageCacheLightweight = imageCacheLightweight,
+            compact = declutterMode,
+            expanded = sectionExpanded("media"),
+            onToggle = { toggleSection("media") },
         )
         SettingsAvatarSection(
             viewModel, avatarMode, avatarAnimated,
@@ -129,6 +169,31 @@ fun SettingsScreen(
             expanded = sectionExpanded("appearance"),
             onToggle = { toggleSection("appearance") },
         )
+        SettingsPrivacySection(
+            viewModel = viewModel,
+            context = context,
+            torEnabled = torEnabled,
+            pinEnabled = pinEnabled,
+            screenshotBlockEnabled = screenshotBlockEnabled,
+            duressPinEnabled = duressPinEnabled,
+            onPinSetup = onPinSetup,
+            onDuressPinSetup = onDuressPinSetup,
+            scrambleAppPinKeypad = scrambleAppPinKeypad,
+            compact = declutterMode,
+            expanded = sectionExpanded("privacy"),
+            onToggle = { toggleSection("privacy") },
+        )
+        SettingsStealthSection(
+            viewModel = viewModel,
+            compact = declutterMode, expanded = sectionExpanded("stealth"),
+            onToggle = { toggleSection("stealth") },
+            onShowPopup = { showNotepadPopup = true },
+        )
+        SettingsDebugSection(
+            viewModel, context, accounts, activeAccount,
+            compact = declutterMode, expanded = sectionExpanded("debug"),
+            onToggle = { toggleSection("debug") },
+        )
         Spacer(Modifier.height(96.dp))
     }
 
@@ -143,6 +208,40 @@ fun SettingsScreen(
             },
             onDismiss = { showAccentSheet = false },
         )
+    }
+    if (showNotepadPopup) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BonyColors.Bg.copy(alpha = 0.85f))
+                .clickable { showNotepadPopup = false },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp)
+                    .appBorder(1.dp, BonyColors.RuleStrong)
+                    .background(BonyColors.Surface)
+                    .padding(16.dp),
+            ) {
+                Text("Notepad disguise ON", style = BonyType.body.copy(color = BonyColors.Text))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Launcher now shows \u201CNotepad\u201D. Opening it shows only the decoy notes \u2014 real notes are invisible.\n\nTo get back to T-Post: open Notepad \u2192 tap \u24D8 encryption \u2192 tap \u201Ckey storage\u201D 10 times quickly.\n\nNext launch will start in Notepad until you unlock. Turn this off in Settings to restore the T-Post icon.",
+                    style = BonyType.meta.copy(color = BonyColors.TextDim),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "GOT IT",
+                    style = BonyType.tag.copy(color = BonyColors.Accent),
+                    modifier = Modifier
+                        .appBorder(1.dp, BonyColors.AccentDim)
+                        .clickable { showNotepadPopup = false }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
     }
 }
 @Composable
@@ -167,6 +266,51 @@ private fun SettingsTopBar(onBack: () -> Unit) {
         )
     }
     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+}
+
+@Composable
+private fun TorActiveStrip(torEnabled: Boolean) {
+    // ── Tor active strip ──────────────────────────────────────────────────
+    if (torEnabled) {
+        val torStripShape = appCornerShape(MaterialTheme.shapes.medium, RectangleShape)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(torStripShape)
+                .background(BonyColors.WarnBg, torStripShape)
+                .border(
+                    width = 1.dp,
+                    color = BonyColors.WarnDim,
+                    shape = torStripShape,
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(BonyColors.Warn, shape = androidx.compose.foundation.shape.CircleShape),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("TOR ACTIVE", style = BonyType.tag.copy(color = BonyColors.Warn))
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .appBorder(1.dp, BonyColors.WarnDim)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text("ON", style = BonyType.tag.copy(color = BonyColors.Warn))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "all relay traffic routed through orbot",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -195,9 +339,50 @@ private fun SettingsAccountSection(activeAccount: Account?, onAddAccount: () -> 
 }
 
 @Composable
-private fun SettingsProfileSection(onProfileEdit: () -> Unit, compact: Boolean, expanded: Boolean, onToggle: () -> Unit) {
-    // ── Profile section ───────────────────────────────────────────────────
-    SettingsCategoryHeader("PROFILE", compact, expanded, onToggle)
+private fun SettingsContentFiltersSection(onContentFilters: () -> Unit, compact: Boolean, expanded: Boolean, onToggle: () -> Unit) {
+    // ── Content filters section ───────────────────────────────────────────
+    SettingsCategoryHeader("CONTENT", compact, expanded, onToggle)
+    if (compact && !expanded) return
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onContentFilters() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("content filters", style = BonyType.body.copy(color = BonyColors.TextDim))
+            Text(
+                text = "filters · parental controls · screen time",
+                style = BonyType.meta.copy(color = BonyColors.TextMute),
+            )
+        }
+        Text("→", style = BonyType.body.copy(color = BonyColors.TextMute))
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+}
+
+@Composable
+private fun SettingsNoteActionsSection(clientTagEnabled: Boolean, viewModel: SettingsViewModel, compact: Boolean, expanded: Boolean, onToggle: () -> Unit) {
+    // ── Event attribution for the posts you publish ────────────────────────
+    SettingsCategoryHeader("POSTING", compact, expanded, onToggle)
+    if (compact && !expanded) return
+    SettingsSwitchRow(
+        title = "add T-Post client tag",
+        description = "Adds a public NIP-89 client tag to events you sign · on by default",
+        checked = clientTagEnabled,
+        onCheckedChange = viewModel::setClientTagEnabled,
+    )
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // Screen time now lives inside the pin-locked Content Filters folder.
+}
+
+@Composable
+private fun SettingsMediaSection(viewModel: SettingsViewModel, onProfileEdit: () -> Unit, onBlossom: () -> Unit, imageLoadMode: ImageLoadMode, videoQuality: VideoQuality, imageCacheLightweight: Boolean, compact: Boolean, expanded: Boolean, onToggle: () -> Unit) {
+    // ── Media section ─────────────────────────────────────────────────────
+    SettingsCategoryHeader("MEDIA", compact, expanded, onToggle)
     if (compact && !expanded) return
 
     // Profile picture & banner upload.
@@ -210,6 +395,130 @@ private fun SettingsProfileSection(onProfileEdit: () -> Unit, compact: Boolean, 
     ) {
         Text("profile picture & banner", style = BonyType.body.copy(color = BonyColors.TextDim), modifier = Modifier.weight(1f))
         Text("→", style = BonyType.body.copy(color = BonyColors.TextMute))
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // Blossom upload servers.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onBlossom() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("blossom uploads", style = BonyType.body.copy(color = BonyColors.TextDim), modifier = Modifier.weight(1f))
+        Text("→", style = BonyType.body.copy(color = BonyColors.TextMute))
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text("inline images", style = BonyType.body.copy(color = BonyColors.Text))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = when (imageLoadMode) {
+                ImageLoadMode.OFF -> "off · tap images to view in-app"
+                ImageLoadMode.ON -> "on · auto-load in feed (default)"
+                ImageLoadMode.LOW_QUALITY -> "low · lower resolution, faster"
+            },
+            style = BonyType.meta.copy(color = BonyColors.TextMute),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row {
+            ImageLoadMode.entries.forEach { mode ->
+                val active = mode == imageLoadMode
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(1.dp, if (active) BonyColors.Accent else BonyColors.Rule, appCornerShape(MaterialTheme.shapes.small))
+                        .clickable { viewModel.setImageLoadMode(mode) }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = mode.label,
+                        style = BonyType.tag.copy(
+                            color = if (active) BonyColors.Accent else BonyColors.TextMute,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // Video playback is kept separate from image loading because videos can
+    // consume substantially more bandwidth and battery than a still image.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text("video quality", style = BonyType.body.copy(color = BonyColors.Text))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = when (videoQuality) {
+                VideoQuality.OFF -> "off · videos wait for a tap"
+                VideoQuality.LOW -> "low · requests smaller tracks where available"
+                VideoQuality.REGULAR -> "regular · posted/original quality"
+            },
+            style = BonyType.meta.copy(color = BonyColors.TextMute),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            VideoQuality.entries.forEach { quality ->
+                val active = quality == videoQuality
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(1.dp, if (active) BonyColors.Accent else BonyColors.Rule, appCornerShape(MaterialTheme.shapes.small))
+                        .clickable { viewModel.setVideoQuality(quality) }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = quality.label,
+                        style = BonyType.tag.copy(
+                            color = if (active) BonyColors.Accent else BonyColors.TextMute,
+                        ),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "Videos use a lightweight placeholder. Tap to load and play one at a time; no video thumbnails are extracted.",
+            style = BonyType.meta.copy(color = BonyColors.TextMute),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("lightweight image cache", style = BonyType.body.copy(color = BonyColors.TextDim))
+                Text(
+                    "64 MB cap · evicts old images sooner · keeps the app lightweight",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+            }
+            BonyToggle(
+                checked = imageCacheLightweight,
+                enabled = true,
+                onCheckedChange = { viewModel.setImageCacheLightweight(it) },
+            )
+        }
+        if (imageCacheLightweight) {
+            Text(
+                "lightweight is on — next launch trims the image cache to 64 MB",
+                style = BonyType.meta.copy(color = BonyColors.TextMute),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
     }
     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
 }
@@ -641,6 +950,250 @@ private fun SettingsAppearanceSection(viewModel: SettingsViewModel, uiTheme: UiT
     }
     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
 }
+
+@Composable
+private fun SettingsPrivacySection(viewModel: SettingsViewModel, context: Context, torEnabled: Boolean, pinEnabled: Boolean, screenshotBlockEnabled: Boolean, duressPinEnabled: Boolean, onPinSetup: () -> Unit, onDuressPinSetup: () -> Unit, scrambleAppPinKeypad: Boolean, compact: Boolean, expanded: Boolean, onToggle: () -> Unit) {
+    // ── Privacy section ───────────────────────────────────────────────────
+    SettingsCategoryHeader("PRIVACY", compact, expanded, onToggle)
+    if (compact && !expanded) return
+    val confirmLinks by viewModel.confirmExternalLinks.collectAsStateWithLifecycle()
+    SettingsSwitchRow(
+        title = "confirm before opening links",
+        description = "ask before opening an external link in another app",
+        checked = confirmLinks,
+        onCheckedChange = viewModel::setConfirmExternalLinks,
+    )
+    Box(Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (!viewModel.orbotInstalled)
+                    Modifier.clickable {
+                        if (ORBOT_ZAPSTORE_URL.startsWith("https://")) {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ORBOT_ZAPSTORE_URL))) }
+                        }
+                    }
+                else Modifier,
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("route via tor", style = BonyType.body.copy(color = BonyColors.Text))
+            if (!viewModel.orbotInstalled) {
+                Text(
+                    "install orbot on zapstore",
+                    style = BonyType.meta.copy(color = BonyColors.Link),
+                )
+            }
+        }
+        BonyToggle(
+            checked = torEnabled,
+            enabled = viewModel.orbotInstalled,
+            onCheckedChange = { viewModel.setTorEnabled(it) },
+        )
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // Tor kill-switch: block direct traffic when Tor is on but Orbot died (opt-in, off by default so no UX hurt)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("tor kill-switch", style = BonyType.body.copy(color = BonyColors.Text))
+            Text("when Tor is on, block uploads if Orbot disconnects", style = BonyType.meta.copy(color = BonyColors.TextMute))
+        }
+        val killSwitch by viewModel.torKillSwitch.collectAsStateWithLifecycle()
+        BonyToggle(checked = killSwitch, enabled = torEnabled, onCheckedChange = viewModel::setTorKillSwitch)
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { if (pinEnabled) viewModel.disablePin() else onPinSetup() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("app lock (PIN)", style = BonyType.body.copy(color = BonyColors.Text))
+            if (pinEnabled) {
+                Text(
+                    "tap to disable",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+            }
+        }
+        BonyToggle(
+            checked = pinEnabled,
+            enabled = true,
+            onCheckedChange = { enabled ->
+                if (enabled) onPinSetup() else viewModel.disablePin()
+            },
+        )
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    if (pinEnabled) {
+        val pinAutoLockMinutes by viewModel.pinAutoLockMinutes.collectAsStateWithLifecycle()
+        AutoLockMinutesRow(
+            currentMinutes = pinAutoLockMinutes,
+            onSelect = viewModel::setPinAutoLockMinutes,
+            title = "app auto-lock timeout",
+            description = "require PIN after the app has been in the background this long",
+        )
+    }
+
+    SettingsSwitchRow(
+        title = "scramble app PIN keypad",
+        description = "randomize digit positions for each PIN entry",
+        checked = scrambleAppPinKeypad,
+        onCheckedChange = viewModel::setAppPinKeypadScrambled,
+    )
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // ── Screenshot blocker (app-wide) ────────────────────────────────────
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("screenshot blocker", style = BonyType.body.copy(color = BonyColors.Text))
+            Text(
+                text = "prevents screenshots of the whole app",
+                style = BonyType.meta.copy(color = BonyColors.TextMute),
+            )
+        }
+        BonyToggle(
+            checked = screenshotBlockEnabled,
+            enabled = true,
+            onCheckedChange = viewModel::setScreenshotBlockEnabled,
+        )
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // ── Duress pin ────────────────────────────────────────────────────────
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (duressPinEnabled) viewModel.disableDuressPin()
+                else onDuressPinSetup()
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("duress pin", style = BonyType.body.copy(color = BonyColors.Text))
+            Text(
+                text = when {
+                    duressPinEnabled -> "entering it on the lock screen wipes all app data · tap to disable"
+                    else -> "a 4-digit pin that wipes all app data instead of unlocking · tap to set"
+                },
+                style = BonyType.meta.copy(color = BonyColors.TextMute),
+            )
+        }
+        BonyToggle(
+            checked = duressPinEnabled,
+            enabled = true,
+            onCheckedChange = { enabled ->
+                if (enabled) onDuressPinSetup() else viewModel.disableDuressPin()
+            },
+        )
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+}
+
+@Composable
+private fun SettingsStealthSection(viewModel: SettingsViewModel, compact: Boolean, expanded: Boolean, onToggle: () -> Unit, onShowPopup: () -> Unit) {
+    SettingsCategoryHeader("STEALTH", compact, expanded, onToggle)
+    if (compact && !expanded) return
+
+    val notepadEnabled by viewModel.notepadFrontEnabled.collectAsStateWithLifecycle()
+
+    SettingsSwitchRow(
+        title = "Notepad front",
+        description = "Disguise app as Notepad on launcher · decoy notes only · tap key storage 10× in encryption screen to unlock full app",
+        checked = notepadEnabled,
+        onCheckedChange = { enabled ->
+            viewModel.setNotepadFrontEnabled(enabled)
+            if (enabled) onShowPopup()
+        },
+    )
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    if (notepadEnabled) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Decoy vault active", style = BonyType.body.copy(color = BonyColors.Text))
+                Text(
+                    "Real notes are hidden while Notepad icon is on · unlock via key storage taps",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+    }
+}
+
+@Composable
+private fun SettingsDebugSection(viewModel: SettingsViewModel, context: Context, accounts: List<Account>, activeAccount: Account?, compact: Boolean, expanded: Boolean, onToggle: () -> Unit) {
+    // ── Debug section ─────────────────────────────────────────────────────
+    SettingsCategoryHeader("DEBUG", compact, expanded, onToggle)
+    if (compact && !expanded) return
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                val intent = Intent.createChooser(viewModel.logRepository.buildShareIntent(), "Share logs via")
+                context.startActivity(intent)
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("share logs", style = BonyType.body.copy(color = BonyColors.TextDim), modifier = Modifier.weight(1f))
+        Text("↗", style = BonyType.body.copy(color = BonyColors.TextMute))
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text("version  ${social.tbone.BuildConfig.VERSION_NAME} (${social.tbone.BuildConfig.VERSION_CODE})", style = BonyType.meta.copy(color = BonyColors.TextMute))
+    }
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+    // Sign out — in Danger color, only if multiple accounts
+    if (accounts.size > 1) {
+        activeAccount?.let { acct ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.removeAccount(acct.pubkey) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Text("sign out", style = BonyType.body.copy(color = BonyColors.Danger))
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+        }
+    }
+}
+
 
 @Composable
 private fun AccountSettingsRow(account: Account, onManage: () -> Unit) {

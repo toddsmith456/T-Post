@@ -1,5 +1,6 @@
 package social.tbone.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -29,40 +31,91 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import social.tbone.account.AccountRepository
+import social.tbone.security.AppLockManager
 import social.tbone.ui.components.BonyBottomBar
 import social.tbone.ui.components.BottomTab
 import social.tbone.ui.components.LocalUiDeclutter
+import social.tbone.ui.compose.ComposeScreen
+import social.tbone.ui.lock.PinLockScreen
+import social.tbone.ui.lock.PinSetupScreen
+import social.tbone.ui.media.LocalAnimatedAvatars
+import social.tbone.ui.media.LocalAvatarMode
+import social.tbone.ui.media.LocalImageLoadMode
+import social.tbone.ui.media.LocalVideoPlaybackMode
+import social.tbone.ui.media.LocalVideoQuality
+import social.tbone.ui.media.LocalVideoThumbnails
+import social.tbone.ui.media.MediaSettingsViewModel
 import social.tbone.ui.onboarding.OnboardingScreen
 import social.tbone.ui.profile.ProfileEditScreen
 import social.tbone.ui.settings.AccountManagementScreen
+import social.tbone.ui.settings.BlossomSettingsScreen
+import social.tbone.ui.settings.ContentFiltersScreen
+import social.tbone.ui.settings.ScreenTimeSettingsScreen
 import social.tbone.ui.settings.SettingsScreen
 import social.tbone.ui.theme.BonyColors
 import social.tbone.ui.theme.ThemeViewModel
-import social.tbone.ui.toolbox.webxdc.XdcPlayerScreen
-import social.tbone.ui.toolbox.webxdc.XdcScreen
 import javax.inject.Inject
 
 private const val ROUTE_ONBOARDING        = "onboarding"
-private const val ROUTE_WEBXDC            = "webxdc"
+private const val ROUTE_WRITE             = "write"
 private const val ROUTE_SETTINGS          = "settings"
-private const val ROUTE_XDC_PLAYER        = "webxdc_player/{appId}"
+private const val ROUTE_CONTENT_FILTERS   = "content_filters"
+private const val ROUTE_SCREEN_TIME       = "screen_time_settings"
+private const val ROUTE_BLOSSOM           = "blossom_settings"
 private const val ROUTE_PROFILE_EDIT      = "profile_edit"
 private const val ROUTE_ADD_ACCOUNT       = "add_account"
 private const val ROUTE_ACCOUNT_MANAGEMENT = "account_management"
+private const val ROUTE_PIN_SETUP         = "pin_setup?duress={duress}"
+
+// ── Decoy Notepad routes (stealth front) ─────────────────────────────────────
+private const val ROUTE_DECOY_NOTES            = "decoy_notes"
+private const val ROUTE_DECOY_NOTE_EDITOR      = "decoy_note_editor?id={id}&folder={folder}"
+private const val ROUTE_DECOY_CHECKLIST_EDITOR = "decoy_checklist_editor?id={id}&folder={folder}"
+private const val ROUTE_DECOY_FOLDER           = "decoy_folder/{id}?name={name}"
+private const val ROUTE_DECOY_NOTES_INFO       = "decoy_notes_info"
 
 @Composable
 fun BonyNavHost() {
+    val context = LocalContext.current
     val viewModel: StartupViewModel = hiltViewModel()
+    val lockViewModel: LockViewModel = hiltViewModel()
+    val mediaSettings: MediaSettingsViewModel = hiltViewModel()
     val chromeSettings: ThemeViewModel = hiltViewModel()
+    val stealthGate: StealthGateViewModel = hiltViewModel()
+    val notepadFrontEnabled by stealthGate.notepadFrontEnabled.collectAsStateWithLifecycle()
+    val decoyUnlocked by stealthGate.decoyUnlocked.collectAsStateWithLifecycle()
+    val isStealthLocked = notepadFrontEnabled && !decoyUnlocked
+
+    // Stealth: only the decoy Notepad is composed — no writer, no settings.
+    if (isStealthLocked) {
+        DecoyNavHost(onUnlock = { stealthGate.unlock() })
+        return
+    }
+
     val uiDeclutter by chromeSettings.uiDeclutterEnabled.collectAsStateWithLifecycle()
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
+    val isLocked by lockViewModel.isLocked.collectAsStateWithLifecycle()
+    val imageLoadMode by mediaSettings.imageLoadMode.collectAsStateWithLifecycle()
+    val videoQuality by mediaSettings.videoQuality.collectAsStateWithLifecycle()
+    val videoPlaybackMode by mediaSettings.videoPlaybackMode.collectAsStateWithLifecycle()
+    val videoThumbnails by mediaSettings.videoThumbnails.collectAsStateWithLifecycle()
+    val avatarMode by mediaSettings.avatarMode.collectAsStateWithLifecycle()
+    val avatarAnimated by mediaSettings.avatarAnimated.collectAsStateWithLifecycle()
     val navController = rememberNavController()
 
     LaunchedEffect(startupState) {
         if (startupState is StartupState.Ready && !(startupState as StartupState.Ready).hasAccount) {
             navController.navigate(ROUTE_ONBOARDING) { popUpTo(0) { inclusive = true } }
         }
+    }
+
+    // Locked: draw ONLY the lock screen — the writer is never composed, so a
+    // returning user can never see a flash of the previous screen.
+    if (isLocked) {
+        PinLockScreen(onUnlocked = { lockViewModel.unlock() })
+        return
     }
 
     when (startupState) {
@@ -72,30 +125,33 @@ fun BonyNavHost() {
             }
         }
         is StartupState.Ready -> {
-            val start = if ((startupState as StartupState.Ready).hasAccount) ROUTE_WEBXDC else ROUTE_ONBOARDING
+            val start = if ((startupState as StartupState.Ready).hasAccount) ROUTE_WRITE else ROUTE_ONBOARDING
 
             CompositionLocalProvider(
                 LocalUiDeclutter provides uiDeclutter,
+                LocalImageLoadMode provides imageLoadMode,
+                LocalVideoQuality provides videoQuality,
+                LocalVideoPlaybackMode provides videoPlaybackMode,
+                LocalVideoThumbnails provides videoThumbnails,
+                LocalAvatarMode provides avatarMode,
+                LocalAnimatedAvatars provides avatarAnimated,
             ) {
                 NavHost(navController = navController, startDestination = start) {
                     composable(ROUTE_ONBOARDING) {
                         OnboardingScreen(
                             onAccountAdded = {
-                                navController.navigate(ROUTE_WEBXDC) {
+                                navController.navigate(ROUTE_WRITE) {
                                     popUpTo(ROUTE_ONBOARDING) { inclusive = true }
                                 }
                             }
                         )
                     }
-                    composable(ROUTE_WEBXDC) {
-                        // The webxdc tool is the app's main function: it owns
-                        // the WEBXDC tab with the shared bottom bar below it.
-                        WithBottomBar(current = BottomTab.WEBXDC, navController = navController) {
-                            XdcScreen(
-                                onBack = { /* root tab — nothing to pop */ },
-                                onOpenApp = { appId ->
-                                    navController.navigate("webxdc_player/" + Uri.encode(appId))
-                                },
+                    composable(ROUTE_WRITE) {
+                        // The writer is the app's main function: it owns the
+                        // WRITE tab with the shared bottom bar below it.
+                        WithBottomBar(current = BottomTab.WRITE, navController = navController) {
+                            ComposeScreen(
+                                onExit = { /* root tab — nothing to pop */ },
                             )
                         }
                     }
@@ -105,17 +161,39 @@ fun BonyNavHost() {
                                 onBack = { /* root tab — nothing to pop */ },
                                 onAddAccount = { navController.navigate(ROUTE_ADD_ACCOUNT) },
                                 onAccountManagement = { navController.navigate(ROUTE_ACCOUNT_MANAGEMENT) },
+                                onContentFilters = { navController.navigate(ROUTE_CONTENT_FILTERS) },
+                                onBlossom = { navController.navigate(ROUTE_BLOSSOM) },
                                 onProfileEdit = { navController.navigate(ROUTE_PROFILE_EDIT) },
+                                onPinSetup = { navController.navigate("pin_setup?duress=false") },
+                                onDuressPinSetup = { navController.navigate("pin_setup?duress=true") },
                             )
                         }
                     }
                     composable(
-                        ROUTE_XDC_PLAYER,
-                        arguments = listOf(navArgument("appId") { type = NavType.StringType }),
-                    ) {
-                        // Full screen on purpose: a mini app needs every pixel and
-                        // must not sit under the app's bottom navigation.
-                        XdcPlayerScreen(onBack = { navController.popBackStack() })
+                        ROUTE_PIN_SETUP,
+                        arguments = listOf(
+                            navArgument("duress") { type = NavType.BoolType; defaultValue = false },
+                        ),
+                    ) { entry ->
+                        val duress = entry.arguments?.getBoolean("duress") ?: false
+                        // Full screen: a PIN is entered without the bottom bar.
+                        PinSetupScreen(
+                            onDone = { navController.popBackStack() },
+                            onBack = { navController.popBackStack() },
+                            isDuress = duress,
+                        )
+                    }
+                    composable(ROUTE_CONTENT_FILTERS) {
+                        ContentFiltersScreen(
+                            onBack = { navController.popBackStack() },
+                            onScreenTime = { navController.navigate(ROUTE_SCREEN_TIME) },
+                        )
+                    }
+                    composable(ROUTE_SCREEN_TIME) {
+                        ScreenTimeSettingsScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(ROUTE_BLOSSOM) {
+                        BlossomSettingsScreen(onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_PROFILE_EDIT) {
                         ProfileEditScreen(onBack = { navController.popBackStack() })
@@ -129,7 +207,7 @@ fun BonyNavHost() {
                     composable(ROUTE_ADD_ACCOUNT) {
                         OnboardingScreen(
                             onAccountAdded = {
-                                navController.navigate(ROUTE_WEBXDC) {
+                                navController.navigate(ROUTE_WRITE) {
                                     popUpTo(navController.graph.findStartDestination().id) { inclusive = false }
                                 }
                             }
@@ -141,11 +219,136 @@ fun BonyNavHost() {
     }
 }
 
+// ── Stealth: the decoy Notepad front ─────────────────────────────────────────
+
+@Composable
+private fun DecoyNavHost(onUnlock: () -> Unit) {
+    val navController = rememberNavController()
+    val context = LocalContext.current
+    NavHost(navController = navController, startDestination = ROUTE_DECOY_NOTES) {
+        composable(ROUTE_DECOY_NOTES) {
+            // Decoy notes — no bottom bar, no way back to T-Post except the
+            // secret tap sequence on the decoy vault info screen.
+            social.tbone.ui.decoy.DecoyNotesScreen(
+                onBack = { /* in decoy, back does nothing — it's the root */ },
+                onNewNote = { navController.navigate("decoy_note_editor?id=") },
+                onOpenNote = { id -> navController.navigate("decoy_note_editor?id=" + Uri.encode(id)) },
+                onNewChecklist = { navController.navigate("decoy_checklist_editor?id=&folder=") },
+                onOpenChecklist = { id -> navController.navigate("decoy_checklist_editor?id=" + Uri.encode(id) + "&folder=") },
+                onOpenFolder = { folderId, name ->
+                    navController.navigate("decoy_folder/" + Uri.encode(folderId) + "?name=" + Uri.encode(name))
+                },
+                onInfo = { navController.navigate(ROUTE_DECOY_NOTES_INFO) },
+                onShare = { text ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share note"))
+                },
+                onPublish = { _ -> },
+            )
+        }
+        composable(
+            ROUTE_DECOY_NOTE_EDITOR,
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType; defaultValue = "" },
+                navArgument("folder") { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { entry ->
+            val id = entry.arguments?.getString("id") ?: ""
+            val folder = entry.arguments?.getString("folder")?.takeIf { it.isNotBlank() }
+            social.tbone.ui.decoy.DecoyNoteEditorScreen(
+                id = id,
+                folderId = folder,
+                onBack = { navController.popBackStack() },
+                onShare = { text ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share note"))
+                },
+                onPublish = { _ -> },
+            )
+        }
+        composable(
+            ROUTE_DECOY_CHECKLIST_EDITOR,
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType; defaultValue = "" },
+                navArgument("folder") { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { entry ->
+            val id = entry.arguments?.getString("id") ?: ""
+            val folder = entry.arguments?.getString("folder")?.takeIf { it.isNotBlank() }
+            social.tbone.ui.decoy.DecoyChecklistEditorScreen(
+                id = id,
+                folderId = folder,
+                onBack = { navController.popBackStack() },
+                onShare = { text ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share checklist"))
+                },
+            )
+        }
+        composable(
+            ROUTE_DECOY_FOLDER,
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType },
+                navArgument("name") { type = NavType.StringType; defaultValue = "folder" },
+            ),
+        ) { entry ->
+            val folderId = entry.arguments?.getString("id") ?: ""
+            val folderName = entry.arguments?.getString("name") ?: "folder"
+            social.tbone.ui.decoy.DecoyFolderContentsScreen(
+                folderId = folderId,
+                folderName = folderName,
+                onBack = { navController.popBackStack() },
+                onNewNote = { navController.navigate("decoy_note_editor?id=&folder=" + Uri.encode(folderId)) },
+                onOpenNote = { id -> navController.navigate("decoy_note_editor?id=" + Uri.encode(id) + "&folder=" + Uri.encode(folderId)) },
+                onNewChecklist = { navController.navigate("decoy_checklist_editor?id=&folder=" + Uri.encode(folderId)) },
+                onOpenChecklist = { id -> navController.navigate("decoy_checklist_editor?id=" + Uri.encode(id) + "&folder=" + Uri.encode(folderId)) },
+                onShare = { text ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share"))
+                },
+            )
+        }
+        composable(ROUTE_DECOY_NOTES_INFO) {
+            social.tbone.ui.decoy.DecoyNotesInfoScreen(
+                onBack = { navController.popBackStack() },
+                onUnlock = onUnlock,
+            )
+        }
+    }
+}
+
+@HiltViewModel
+class StealthGateViewModel @Inject constructor(
+    private val appSettings: social.tbone.settings.AppSettings,
+    private val lockManager: AppLockManager,
+) : ViewModel() {
+    val notepadFrontEnabled: StateFlow<Boolean> = appSettings.notepadFrontEnabled
+    val decoyUnlocked: StateFlow<Boolean> = appSettings.decoyUnlocked
+    fun unlock() {
+        viewModelScope.launch {
+            lockManager.lockForStealthExit()
+            appSettings.setDecoyUnlocked(true)
+        }
+    }
+}
+
 // ── Bottom-bar tab navigation ────────────────────────────────────────────────
 
 /** Route for each bottom-bar tab. */
 private fun routeFor(tab: BottomTab): String = when (tab) {
-    BottomTab.WEBXDC -> ROUTE_WEBXDC
+    BottomTab.WRITE -> ROUTE_WRITE
     BottomTab.SETTINGS -> ROUTE_SETTINGS
 }
 
@@ -183,7 +386,7 @@ private fun WithBottomBar(
     }
 }
 
-// ── Startup ViewModel ─────────────────────────────────────────────────────────
+// ── Startup + lock ViewModels ────────────────────────────────────────────────
 
 sealed interface StartupState {
     data object Loading : StartupState
@@ -197,4 +400,17 @@ class StartupViewModel @Inject constructor(
     val startupState: StateFlow<StartupState> = accountRepository.activeAccount
         .map { account -> StartupState.Ready(hasAccount = account != null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StartupState.Loading)
+}
+
+/**
+ * Whether the app-lock PIN gate is showing. The lock itself lives in
+ * [AppLockManager] (which honours the auto-lock timeout and the duress PIN);
+ * this only exposes it to the composition.
+ */
+@HiltViewModel
+class LockViewModel @Inject constructor(
+    private val lockManager: AppLockManager,
+) : ViewModel() {
+    val isLocked: StateFlow<Boolean> = lockManager.isLocked
+    fun unlock() = lockManager.unlock()
 }

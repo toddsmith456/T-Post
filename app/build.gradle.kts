@@ -56,14 +56,15 @@ android {
     // The namespace controls generated code (R, BuildConfig, Hilt) and all
     // Kotlin sources live under social.tbone.* — keeping it avoids touching
     // 200+ files. Install identity comes from applicationId below, which IS
-    // different from upstream, so this app installs side-by-side with the
-    // original T-Bone (social.tbone) and the T-Bone fork (social.tbone.fork).
+    // different from upstream, so T-Post installs side-by-side with T-Bone
+    // (social.tbone) and every other fork in this lineage without replacing
+    // any of them.
     namespace = "social.tbone"
     compileSdk = 34
 
     defaultConfig {
-        // FORK IDENTITY — side-by-side with upstream (upstream: social.tbone).
-        applicationId = "social.tbone.xdc"
+        // FORK IDENTITY — side-by-side with every upstream install.
+        applicationId = "social.tpost"
         minSdk = 26
         targetSdk = 34
         versionCode = appVersionCode
@@ -165,15 +166,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-}
-
-// Unit tests run on the JVM, which does not inherit the Gradle CLI's system
-// properties. Forward the opt-in flags for the live-network / fixture-driven
-// webxdc tests so `-DxdcFixtures=…` and `-DxdcHarnessOut=…` work; they stay
-// empty — and those tests stay skipped — for normal builds and CI.
-tasks.withType<Test>().configureEach {
-    systemProperty("xdcFixtures", System.getProperty("xdcFixtures") ?: "")
-    systemProperty("xdcHarnessOut", System.getProperty("xdcHarnessOut") ?: "")
 }
 
 dependencies {

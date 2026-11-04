@@ -62,7 +62,7 @@ jobs:
           ./gradlew :app:assembleRelease :app:testReleaseUnitTest --stacktrace --no-configuration-cache
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           "$TOOLS" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          "$(dirname "$TOOLS")/aapt" dump badging app/build/outputs/apk/release/app-release.apk | grep "package: name='social.tbone.xdc'"
+          "$(dirname "$TOOLS")/aapt" dump badging app/build/outputs/apk/release/app-release.apk | grep "package: name='social.tpost'"
       - name: Verify identity, signature and checksum
         run: |
           set -euo pipefail
@@ -71,17 +71,17 @@ jobs:
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           AAPT="$(dirname "$TOOLS")/aapt"
           "$TOOLS" verify --verbose --print-certs "$APK"
-          "$AAPT" dump badging "$APK" | grep "package: name='social.tbone.xdc.beta'"
+          "$AAPT" dump badging "$APK" | grep "package: name='social.tpost.beta'"
           if "$AAPT" dump permissions "$APK" | grep -E 'android.permission.(BLUETOOTH_SCAN|BLUETOOTH_CONNECT|BLUETOOTH_ADVERTISE|NEARBY_WIFI_DEVICES|UWB_RANGING)'; then
             echo '::error::Nearby-device permission present in APK'
             exit 1
           fi
           mkdir -p beta-artifact
-          cp "$APK" "beta-artifact/T-Bone-XDC-beta-${GITHUB_SHA:0:12}.apk"
+          cp "$APK" "beta-artifact/T-Post-beta-${GITHUB_SHA:0:12}.apk"
           (cd beta-artifact && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: T-Bone-XDC-beta-${{ github.run_number }}
+          name: T-Post-beta-${{ github.run_number }}
           path: beta-artifact/
           if-no-files-found: error
           retention-days: 90

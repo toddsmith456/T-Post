@@ -1,7 +1,8 @@
 name: Privacy gate
 
-# Runs the no-Google-services / no-tracking check on every PR and every
-# push to main. A failing check blocks the merge — see docs/PRIVACY.md.
+# Runs the no-Google-services / no-tracking check and the no-webxdc check on
+# every PR and every push to main. A failing check blocks the merge — see
+# docs/PRIVACY.md and FORK.md.
 
 on:
   pull_request:
@@ -20,6 +21,11 @@ jobs:
         run: |
           chmod +x scripts/privacy-check.sh
           ./scripts/privacy-check.sh
+
+      - name: Run no-webxdc check
+        run: |
+          chmod +x scripts/no-webxdc-check.sh
+          ./scripts/no-webxdc-check.sh
 
       - name: Check release version wiring
         run: |

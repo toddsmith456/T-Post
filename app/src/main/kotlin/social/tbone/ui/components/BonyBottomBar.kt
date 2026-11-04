@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,34 +26,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.youniversal.theme.YouniversalTheme
 import social.tbone.ui.theme.BonyColors
 import social.tbone.ui.theme.BonyType
 import social.tbone.ui.theme.appCornerShape
-import dev.youniversal.theme.YouniversalTheme
-import social.tbone.updates.LocalUpdateAvailable
 
-/** The two entries of the app's bottom navigation bar. */
+/**
+ * The two entries of T-Post's bottom navigation bar.
+ *
+ * T-Post is post-first: writing is a top-level tab, not a button hidden behind
+ * a feed. The mini-app tab this fork inherited from upstream is gone.
+ */
 enum class BottomTab(val label: String, val icon: ImageVector) {
-    WEBXDC("WEBXDC", Icons.Outlined.Widgets),
+    WRITE("WRITE", Icons.Outlined.Edit),
     SETTINGS("SETTINGS", Icons.Outlined.Settings),
 }
 
 /**
  * The bottom navigation bar.
  *
- * Shared so both top-level tabs show exactly the same bar.
+ * Shared so both top-level screens always show exactly the same bar.
  */
 @Composable
 fun BonyBottomBar(
     selected: BottomTab?,
     onSelect: (BottomTab) -> Unit,
-    hasNotifications: Boolean = false,
-    hasUpdate: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val youniversal = YouniversalTheme.enabled
     val compact = LocalUiDeclutter.current
-    val appUpdateAvailable = hasUpdate || LocalUpdateAvailable.current
     val barShape = appCornerShape(MaterialTheme.shapes.extraLarge)
     Column(
         modifier = modifier
@@ -102,12 +103,11 @@ fun BonyBottomBar(
                             tint = contentColor,
                             modifier = Modifier.size(18.dp),
                         )
-                        // Updates dot on the webxdc tab when an update is available.
-                        if (appUpdateAvailable && tab == BottomTab.WEBXDC) {
+                        if (isActive) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(6.dp)
+                                    .size(4.dp)
                                     .background(BonyColors.Accent, CircleShape),
                             )
                         }

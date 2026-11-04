@@ -28,22 +28,22 @@ Configure a stable signing key so users can install updates over an existing rel
 Generate a key and encode it for GitHub Actions:
 
 ```bash
-keytool -genkeypair -alias tbone-xdc -keyalg RSA -keysize 4096 \
-  -validity 9125 -keystore xdc-release.jks
-base64 -w0 xdc-release.jks > xdc-release.jks.b64   # Linux
-# macOS: base64 -i xdc-release.jks | tr -d '\n' > xdc-release.jks.b64
+keytool -genkeypair -alias tpost -keyalg RSA -keysize 4096 \
+  -validity 9125 -keystore tpost-release.jks
+base64 -w0 tpost-release.jks > tpost-release.jks.b64   # Linux
+# macOS: base64 -i tpost-release.jks | tr -d '\n' > tpost-release.jks.b64
 ```
 
 In **GitHub → repository → Settings → Secrets and variables → Actions**, add:
 
 | Secret | Value |
 |---|---|
-| `KEYSTORE_BASE64` | Contents of `xdc-release.jks.b64` |
+| `KEYSTORE_BASE64` | Contents of `tpost-release.jks.b64` |
 | `KEYSTORE_PASSWORD` | Keystore password |
-| `KEY_ALIAS` | Key alias, such as `tbone-xdc` |
+| `KEY_ALIAS` | Key alias, such as `tpost` |
 | `KEY_PASSWORD` | Key password |
 
-Then pin the signing certificate so CI rejects a release signed by anything else: set the repository **variable** `RELEASE_CERT_SHA256` to the SHA-256 digest printed by the "Verify production signing identity" step of the first release build (or from `keytool -list -v -keystore xdc-release.jks`).
+Then pin the signing certificate so CI rejects a release signed by anything else: set the repository **variable** `RELEASE_CERT_SHA256` to the SHA-256 digest printed by the "Verify production signing identity" step of the first release build (or from `keytool -list -v -keystore tpost-release.jks`).
 
 Keep the keystore and passwords backed up in a secure place. Never commit them. Local builds can use the same values in `local.properties` (which is git-ignored).
 
@@ -61,7 +61,7 @@ Keep the keystore and passwords backed up in a secure place. Never commit them. 
    git push origin main --tags
    ```
 4. Check the **Release APK** workflow in GitHub Actions. When it succeeds, the GitHub Release contains:
-   - `T-Bone-XDC-<version>-release.apk`
+   - `T-Post-<version>-release.apk`
    - `SHA256SUMS.txt`
 
 Verify the APK after downloading it:
@@ -75,6 +75,6 @@ sha256sum -c SHA256SUMS.txt
 1. **Privacy gate** — `scripts/privacy-check.sh`; the release aborts on failure.
 2. **Version/tag gate** — `scripts/verify-release-version.sh`; the release aborts on mismatch.
 3. **Build** — `./gradlew :app:assembleRelease` with the release keystore (v1+v2+v3 signatures).
-4. **Signing identity check** — the APK must verify and carry the pinned release certificate (if `RELEASE_CERT_SHA256` is set) and the `social.tbone.xdc` package name.
+4. **Signing identity check** — the APK must verify and carry the pinned release certificate (if `RELEASE_CERT_SHA256` is set) and the `social.tpost` package name.
 5. **Unit tests** — `./gradlew :app:testDebugUnitTest`; the release aborts on failure.
-6. **Publish** — one release APK named `T-Bone-XDC-<tag>-release.apk` plus `SHA256SUMS.txt`. No debug APK.
+6. **Publish** — one release APK named `T-Post-<tag>-release.apk` plus `SHA256SUMS.txt`. No debug APK.

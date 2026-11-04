@@ -91,7 +91,7 @@ FORBIDDEN_PERMS=(
   'RECEIVE_SMS'
   'READ_CALL_LOG'
   'READ_CONTACTS'
-  'RECORD_AUDIO' # not used by T-Bone XDC; flagged for review if it ever appears
+  'RECORD_AUDIO' # not used by T-Post; flagged for review if it ever appears
   'CAMERA'
   'ACTIVITY_RECOGNITION'
   'BODY_SENSORS'

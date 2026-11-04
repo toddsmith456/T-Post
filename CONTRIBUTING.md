@@ -1,4 +1,4 @@
-# Contributing to T-Bone XDC
+# Contributing to T-Post
 
 Small project, simple rules. The non-negotiable one: **privacy first**.
 
@@ -8,15 +8,16 @@ Small project, simple rules. The non-negotiable one: **privacy first**.
 2. Code. Keep the fork-only edits intact (see below).
 3. Run checks:
    ```bash
-   ./scripts/privacy-check.sh   # REQUIRED — must pass
-   ./gradlew :app:assembleDebug # if you have the Android SDK
+   ./scripts/privacy-check.sh    # REQUIRED — must pass
+   ./scripts/no-webxdc-check.sh  # REQUIRED — must pass
+   ./gradlew :app:assembleDebug  # if you have the Android SDK
    ```
 4. Update `CHANGELOG.md` under `[Unreleased]`.
 5. PR or direct commit to `main`, then release per `docs/RELEASE.md`.
 
 ## Do not break these (fork identity)
 
-- `applicationId = "social.tbone.xdc"` in `app/build.gradle.kts` — this is
+- `applicationId = "social.tpost"` in `app/build.gradle.kts` — this is
   what keeps the app side-by-side with T-Bone (`social.tbone`) and the T-Bone
   fork (`social.tbone.fork`). Never change it back to `social.tbone`.
 - `namespace = "social.tbone"` — generated-code package; leave it unless you
@@ -34,9 +35,12 @@ why they comply.
 
 ## Scope
 
-T-Bone XDC is deliberately minimal: **webxdc is the only feature**. Features
-that were removed from T-Bone (feeds, notes, wallet, toolbox, stealth, app
-lock, …) should not come back piecemeal — discuss in an issue first.
+T-Post is deliberately minimal: **writing is the only feature**, plus the
+privacy toolbox that guards it. Two things are permanent:
+
+- No mini-app runtime (no WebView-based app player) may be added back. Run
+  `./scripts/no-webxdc-check.sh`; CI runs it too.
+- The composer stays the landing screen. There is no timeline to fall back to.
 
 ## License
 

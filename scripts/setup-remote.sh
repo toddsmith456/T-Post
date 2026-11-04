@@ -3,7 +3,7 @@
 # setup-remote.sh — point this fork at its git-over-nostr (ngit) remote and push.
 #
 # Usage: ./scripts/setup-remote.sh <owner-npub> [relay-host] [identifier]
-#   e.g. ./scripts/setup-remote.sh npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8 relay.ngit.dev T-Bone-XDC-
+#   e.g. ./scripts/setup-remote.sh npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8 relay.ngit.dev T-Post
 #
 # Requires ngit's git-remote-nostr helper on PATH (https://gitworkshop.dev/ngit).
 #
@@ -15,7 +15,7 @@ if [ $# -lt 1 ]; then
 fi
 NPUB="$1"
 RELAY="${2:-relay.ngit.dev}"
-IDENT="${3:-T-Bone-XDC-}"
+IDENT="${3:-T-Post}"
 URL="nostr://${NPUB}/${RELAY}/${IDENT}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"

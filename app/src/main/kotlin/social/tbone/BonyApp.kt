@@ -8,7 +8,6 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import social.tbone.BuildConfig
 import social.tbone.di.ImageClientProvider
 import social.tbone.logging.CrashRecorder
 import social.tbone.logging.FileLoggingTree
@@ -59,10 +58,10 @@ class BonyApp : Application() {
                 }
         }
 
-        // One-time cache hygiene on every cold start (Option A): prune
-        // leaked transients older than 7 days + stale .part files. This is
-        // I/O-light and idempotent; users see the "3 GB cache" shrink after
-        // the next launch without any data loss.
+        // One-time cache hygiene on every cold start: prune leaked transients
+        // older than 7 days + stale .part files. This is I/O-light and
+        // idempotent; users see the "3 GB cache" shrink after the next launch
+        // without any data loss.
         applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 social.tbone.util.CacheCleaner.cleanup(this@BonyApp)

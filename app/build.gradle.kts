@@ -73,6 +73,13 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            // Match release signing schemes (v1 + v2 + v3) so debug APKs also
+            // install cleanly on GrapheneOS and other strict Android installers.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         create("release") {
             if (hasReleaseKey) {
                 storeFile = keystoreFile

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Construction
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -32,13 +33,12 @@ import social.tbone.ui.theme.BonyType
 import social.tbone.ui.theme.appCornerShape
 
 /**
- * The two entries of T-Post's bottom navigation bar.
- *
- * T-Post is post-first: writing is a top-level tab, not a button hidden behind
- * a feed. The mini-app tab this fork inherited from upstream is gone.
+ * The three entries of T-Post's bottom navigation bar: MEDIA, TOOLS (modeled
+ * on upstream T-Bone's toolbox tab), and SETTINGS.
  */
 enum class BottomTab(val label: String, val icon: ImageVector) {
     MEDIA("MEDIA", Icons.Outlined.PhotoLibrary),
+    TOOLS("TOOLS", Icons.Outlined.Construction),
     SETTINGS("SETTINGS", Icons.Outlined.Settings),
 }
 

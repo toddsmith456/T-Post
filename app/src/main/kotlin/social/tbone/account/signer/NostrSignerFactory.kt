@@ -25,6 +25,20 @@ class NostrSignerFactory @Inject constructor(
      */
     suspend fun forActiveAccount(): NostrSigner? {
         val account = accountRepository.activeAccount.first() ?: return null
+        return forAccount(account)
+    }
+
+    /**
+     * Returns a [NostrSigner] for a specific stored account (used by background
+     * tools like the Facebook bridge so they sign with their dedicated key even
+     * while another account is active in the UI).
+     */
+    suspend fun forPubkey(pubkey: String): NostrSigner? {
+        val account = accountRepository.getAccount(pubkey) ?: return null
+        return forAccount(account)
+    }
+
+    private suspend fun forAccount(account: social.tbone.account.Account): NostrSigner? {
         val inner = when (account.signerType) {
             SignerType.AMBER ->
                 AmberSigner(account.pubkey, amberBridge, context.packageName)

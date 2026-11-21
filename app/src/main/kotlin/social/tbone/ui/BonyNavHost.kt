@@ -56,10 +56,14 @@ import social.tbone.ui.settings.ScreenTimeSettingsScreen
 import social.tbone.ui.settings.SettingsScreen
 import social.tbone.ui.theme.BonyColors
 import social.tbone.ui.theme.ThemeViewModel
+import social.tbone.ui.tools.FacebookBridgeScreen
+import social.tbone.ui.tools.ToolsScreen
 import javax.inject.Inject
 
 private const val ROUTE_ONBOARDING        = "onboarding"
 private const val ROUTE_MEDIA             = "media"
+private const val ROUTE_TOOLS             = "tools"
+private const val ROUTE_FACEBOOK_BRIDGE   = "facebook_bridge"
 private const val ROUTE_SETTINGS          = "settings"
 private const val ROUTE_CONTENT_FILTERS   = "content_filters"
 private const val ROUTE_SCREEN_TIME       = "screen_time_settings"
@@ -154,6 +158,18 @@ fun BonyNavHost() {
                                 onOpenBlossomSettings = { navController.navigate(ROUTE_BLOSSOM) },
                             )
                         }
+                    }
+                    composable(ROUTE_TOOLS) {
+                        WithBottomBar(current = BottomTab.TOOLS, navController = navController) {
+                            ToolsScreen(
+                                onOpenFacebookBridge = { navController.navigate(ROUTE_FACEBOOK_BRIDGE) },
+                            )
+                        }
+                    }
+                    composable(ROUTE_FACEBOOK_BRIDGE) {
+                        FacebookBridgeScreen(
+                            onBack = { navController.popBackStack() },
+                        )
                     }
                     composable(ROUTE_SETTINGS) {
                         WithBottomBar(current = BottomTab.SETTINGS, navController = navController) {
@@ -349,6 +365,7 @@ class StealthGateViewModel @Inject constructor(
 /** Route for each bottom-bar tab. */
 private fun routeFor(tab: BottomTab): String = when (tab) {
     BottomTab.MEDIA -> ROUTE_MEDIA
+    BottomTab.TOOLS -> ROUTE_TOOLS
     BottomTab.SETTINGS -> ROUTE_SETTINGS
 }
 

@@ -103,7 +103,14 @@ class AccountRepository @Inject constructor(
     suspend fun verifyHiddenPin(pin: String, storedHash: String): Boolean = social.tbone.security.PinHasher.verify(pin.trim(), storedHash)
 
 
-    suspend fun addAccount(account: Account, encryptedPrivkey: ByteArray? = null) {
+    suspend fun getAccount(pubkey: String): Account? =
+        allAccounts.first().find { it.pubkey == pubkey }
+
+    suspend fun addAccount(
+        account: Account,
+        encryptedPrivkey: ByteArray? = null,
+        makeActive: Boolean = true,
+    ) {
         dataStore.edit { prefs ->
             val current = prefs[KEY_ACCOUNTS]
                 ?.let { NostrJson.decodeFromString<List<Account>>(it) }
@@ -134,8 +141,10 @@ class AccountRepository @Inject constructor(
                 prefs[KEY_ENCRYPTED_KEYS] = NostrJson.encodeToString(keys)
             }
 
-            // Newly added account always becomes active
-            prefs[KEY_ACTIVE_PUBKEY] = account.pubkey
+            // Newly added account becomes active by default (or when no account is active yet).
+            if (makeActive || prefs[KEY_ACTIVE_PUBKEY].isNullOrEmpty()) {
+                prefs[KEY_ACTIVE_PUBKEY] = account.pubkey
+            }
         }
     }
 

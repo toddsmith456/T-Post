@@ -22,8 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DecoyNoteFolderEntity::class,
         DecoyNoteAttachmentEntity::class,
         BlossomBlobEntity::class,
+        FacebookBridgeEntity::class,
+        FacebookBridgedPostEntity::class,
     ],
-    version = 18,
+    version = 19,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -39,6 +41,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun decoyNoteFolderDao(): DecoyNoteFolderDao
     abstract fun decoyNoteAttachmentDao(): DecoyNoteAttachmentDao
     abstract fun blossomBlobDao(): BlossomBlobDao
+    abstract fun facebookBridgeDao(): FacebookBridgeDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -270,6 +273,54 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_blossom_blobs_sha256 " +
                         "ON blossom_blobs (sha256)"
+                )
+            }
+        }
+
+        /**
+         * v19 — Facebook bridge configurations and processed-post deduplication log.
+         */
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `fb_bridges` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`fbUrl` TEXT NOT NULL, `fbPageId` TEXT, " +
+                        "`fbName` TEXT NOT NULL, `fbBio` TEXT NOT NULL, " +
+                        "`fbAvatarUrl` TEXT, `nostrPubkey` TEXT NOT NULL, " +
+                        "`nostrAvatarUrl` TEXT, `nostrBannerUrl` TEXT, " +
+                        "`syncIntervalMinutes` INTEGER NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL, " +
+                        "`includeSourceLink` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, `lastSyncAt` INTEGER, " +
+                        "`nextSyncAt` INTEGER, `lastStatus` TEXT, `lastError` TEXT, " +
+                        "`syncedPostCount` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_fb_bridges_fbUrl` " +
+                        "ON `fb_bridges` (`fbUrl`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_fb_bridges_nostrPubkey` " +
+                        "ON `fb_bridges` (`nostrPubkey`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `fb_bridged_posts` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`bridgeId` INTEGER NOT NULL, `postFingerprint` TEXT NOT NULL, " +
+                        "`fbCreatedAt` INTEGER NOT NULL, `nostrEventId` TEXT NOT NULL, " +
+                        "`textPreview` TEXT NOT NULL, `mediaCount` INTEGER NOT NULL, " +
+                        "`syncedAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`bridgeId`) REFERENCES `fb_bridges`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_fb_bridged_posts_bridgeId_postFingerprint` " +
+                        "ON `fb_bridged_posts` (`bridgeId`, `postFingerprint`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_fb_bridged_posts_bridgeId_syncedAt` " +
+                        "ON `fb_bridged_posts` (`bridgeId`, `syncedAt`)"
                 )
             }
         }

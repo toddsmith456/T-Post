@@ -31,6 +31,7 @@ class DataWiper @Inject constructor(
     private val appDatabase: AppDatabase,
     private val dataStore: DataStore<Preferences>,
     private val scope: CoroutineScope,
+    private val facebookBridgeAlarmScheduler: social.tbone.bridge.FacebookBridgeAlarmScheduler,
 ) {
 
     /**
@@ -39,6 +40,12 @@ class DataWiper @Inject constructor(
      */
     fun wipeAndRestart() {
         scope.launch(Dispatchers.IO) {
+            // 0. Cancel any scheduled Facebook bridge wakeup alarms before clearing DB.
+            runCatching {
+                val bridges = appDatabase.facebookBridgeDao().getAll()
+                facebookBridgeAlarmScheduler.cancelAll(bridges)
+            }
+
             // 1. Room database — every table.
             runCatching { appDatabase.clearAllTables() }
 

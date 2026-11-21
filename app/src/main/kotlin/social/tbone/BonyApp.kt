@@ -29,6 +29,7 @@ class BonyApp : Application() {
 
     @Inject lateinit var appSettings: AppSettings
     @Inject lateinit var applicationScope: CoroutineScope
+    @Inject lateinit var facebookBridgeManager: social.tbone.bridge.FacebookBridgeManager
 
     override fun onCreate() {
         super.onCreate()
@@ -65,6 +66,9 @@ class BonyApp : Application() {
         applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 social.tbone.util.CacheCleaner.cleanup(this@BonyApp)
+            } catch (_: Exception) { }
+            try {
+                facebookBridgeManager.rescheduleAllEnabledBridges()
             } catch (_: Exception) { }
         }
 

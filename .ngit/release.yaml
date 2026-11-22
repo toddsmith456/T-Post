@@ -1,0 +1,69 @@
+schema: 1
+identifier: social.tpost
+name: T-Post
+summary: Privacy-first Nostr media & publishing toolbox for Android, Linux Desktop & Alpine Linux
+description: |
+  T-Post is a privacy-first Nostr media & publishing toolbox with zero Google services and zero trackers.
+  Features a unified 3-tab toolbox across Android, Linux Desktop (Compose Multiplatform), and pure-musl Alpine Linux:
+  - MEDIA: Blossom upload & failover (BUD-02/BUD-11), BUD-04 mirroring, BUD-02 sync & delete, external Blossom link import
+  - TOOLS: Unauthenticated Social Bridges (Facebook, Bluesky, Mastodon, Telegram + .tpost-bridge encrypted backup), Scheduled Notes with NIP-88 polls & NIP-36 content warnings, Dead Man's Switch
+  - SETTINGS: Multi-account AES-256-GCM key vault, Relays, Blossom BUD-03 server list (kind 10063), Tor kill-switch, PBKDF2 PIN Lock, Decoy Notes, and Duress Wipe
+tags: [nostr, blossom, privacy, tor, android, linux, alpine]
+license: GPL-3.0-or-later
+website: https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post
+repository: nostr://npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post
+icon: docs/icon/tpost-icon-legacy-512.png
+channel: main
+release_notes: CHANGELOG.md
+publication:
+  blossom_servers:
+    - https://blossom.primal.net
+    - https://nostr.download
+  add_application_platforms: true
+assets:
+  - file: dist/release/T-Post-{version}-direct-universal-release.apk
+    filename: T-Post-{version}-direct-universal-release.apk
+    variant: direct-universal
+  - file: dist/release/T-Post-{version}-direct-arm64-v8a-release.apk
+    filename: T-Post-{version}-direct-arm64-v8a-release.apk
+    variant: direct-arm64-v8a
+  - file: dist/release/T-Post-{version}-direct-armeabi-v7a-release.apk
+    filename: T-Post-{version}-direct-armeabi-v7a-release.apk
+    variant: direct-armeabi-v7a
+  - file: dist/release/T-Post-{version}-direct-x86_64-release.apk
+    filename: T-Post-{version}-direct-x86_64-release.apk
+    variant: direct-x86_64
+  - file: dist/release/T-Post-{version}-direct-x86-release.apk
+    filename: T-Post-{version}-direct-x86-release.apk
+    variant: direct-x86
+  - file: dist/release/T-Post-{version}-fdroid-universal-release.apk
+    filename: T-Post-{version}-fdroid-universal-release.apk
+    variant: fdroid
+  - file: dist/release/tpost_{version}_amd64.deb
+    filename: tpost_{version}_amd64.deb
+    mime: application/vnd.debian.binary-package
+    platforms: [linux-x86_64-gnu]
+  - file: dist/release/tpost_{version}_arm64.deb
+    filename: tpost_{version}_arm64.deb
+    mime: application/vnd.debian.binary-package
+    platforms: [linux-aarch64-gnu]
+  - file: dist/release/tpost-{version}-1.x86_64.rpm
+    filename: tpost-{version}-1.x86_64.rpm
+    mime: application/x-rpm
+    platforms: [linux-x86_64-gnu]
+  - file: dist/release/tpost-{version}-1.aarch64.rpm
+    filename: tpost-{version}-1.aarch64.rpm
+    mime: application/x-rpm
+    platforms: [linux-aarch64-gnu]
+  - file: dist/release/tpost-alpine-{version}-r0-x86_64.apk.tar.gz
+    filename: tpost-alpine-{version}-r0-x86_64.apk.tar.gz
+    mime: application/gzip
+    platforms: [linux-x86_64-musl]
+  - file: dist/release/tpost-alpine-{version}-r0-aarch64.apk.tar.gz
+    filename: tpost-alpine-{version}-r0-aarch64.apk.tar.gz
+    mime: application/gzip
+    platforms: [linux-aarch64-musl]
+  - file: dist/release/SHA256SUMS.txt
+    filename: SHA256SUMS.txt
+    mime: text/plain
+    platform_agnostic: true

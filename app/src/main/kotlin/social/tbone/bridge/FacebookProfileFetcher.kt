@@ -43,12 +43,14 @@ class FacebookProfileFetcher @Inject constructor() {
     suspend fun fetch(
         canonicalUrl: String,
         enrichProfile: Boolean = false,
+        includeDesktopForComments: Boolean = false,
     ): FacebookProfileData = withContext(Dispatchers.IO) {
         val pluginData = runCatching { fetchPagePlugin(canonicalUrl) }
             .onFailure { Timber.w(it, "fb-bridge: plugin fetch failed for %s", canonicalUrl) }
             .getOrNull()
 
         val needsDesktop = pluginData == null ||
+            includeDesktopForComments ||
             (enrichProfile && (pluginData.bio.isBlank() || pluginData.avatarUrl.isNullOrBlank() || isLowResAvatar(pluginData.avatarUrl)))
 
         val desktopData = if (needsDesktop) {
@@ -64,6 +66,46 @@ class FacebookProfileFetcher @Inject constructor() {
             desktopData != null -> desktopData
             else -> throw IOException(
                 "Could not read public posts from this Facebook profile. Make sure the profile or page is public and the URL is right.",
+            )
+        }
+    }
+
+    /**
+     * Fetches a specific public Facebook post permalink to inspect its top-level
+     * comments for a pinned (or top) comment authored by the same Facebook account.
+     */
+    suspend fun fetchPinnedCommentForPost(
+        permalinkUrl: String,
+        pageId: String?,
+        pageName: String,
+        canonicalUrl: String,
+    ): FacebookPinnedCommentData? = withContext(Dispatchers.IO) {
+        if (!FacebookHtmlParser.isPostPermalink(permalinkUrl, canonicalUrl)) {
+            return@withContext null
+        }
+        val request = Request.Builder()
+            .url(permalinkUrl)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-User", "?1")
+            .header("Sec-Fetch-Dest", "document")
+            .get()
+            .build()
+
+        httpClient().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                Timber.w("fb-bridge: post permalink HTTP %d for %s", response.code, permalinkUrl)
+                return@withContext null
+            }
+            val html = response.body?.string().orEmpty()
+            FacebookHtmlParser.parsePostPermalinkForPinnedComment(
+                html = html,
+                pageId = pageId,
+                pageName = pageName,
+                canonicalUrl = canonicalUrl,
             )
         }
     }

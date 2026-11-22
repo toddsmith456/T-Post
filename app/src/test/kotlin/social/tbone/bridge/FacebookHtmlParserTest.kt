@@ -153,4 +153,127 @@ class FacebookHtmlParserTest {
         assertEquals(fp1, fp2)
         assertTrue(fp1.length == 32)
     }
+
+    @Test
+    fun unwrapsFacebookRedirectLinksAndStripsFbclid() {
+        val wrapped = "https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2Farticle%3Fid%3D42%26fbclid%3DIwAR12345&h=AT0xyz"
+        assertEquals("https://example.com/article?id=42", FacebookHtmlParser.unwrapFacebookRedirectUrl(wrapped))
+    }
+
+    @Test
+    fun extractsOnlySameAccountPinnedCommentFromPermalinkHtml() {
+        val permalinkHtml = """
+            <html><body>
+            <script type="application/json">{
+                "display_comments": {
+                    "edges": [
+                        {
+                            "node": {
+                                "__typename": "Comment",
+                                "legacy_fbid": "111",
+                                "depth": 0,
+                                "created_time": 1795200100,
+                                "author": {
+                                    "__typename": "User",
+                                    "id": "999999",
+                                    "name": "Random Commenter"
+                                },
+                                "body": { "text": "Check out https://spam.example/nope" },
+                                "comment_upper_badge_renderer": null,
+                                "attachments": []
+                            }
+                        },
+                        {
+                            "node": {
+                                "__typename": "Comment",
+                                "legacy_fbid": "222",
+                                "depth": 0,
+                                "created_time": 1795200050,
+                                "author": {
+                                    "__typename": "Page",
+                                    "id": "100044561550831",
+                                    "name": "NASA"
+                                },
+                                "body": {
+                                    "text": "Read the full mission guide here:",
+                                    "ranges": [{
+                                        "entity": {
+                                            "external_url": "https://l.facebook.com/l.php?u=https%3A%2F%2Fnasa.gov%2Fdragonfly%3Ffbclid%3Dabc&h=123"
+                                        }
+                                    }]
+                                },
+                                "comment_upper_badge_renderer": {
+                                    "__typename": "XFBCometPinnedCommentUpperBadge",
+                                    "text": "Pinned comment"
+                                },
+                                "attachments": []
+                            }
+                        }
+                    ]
+                }
+            }</script>
+            </body></html>
+        """.trimIndent()
+
+        val pinned = FacebookHtmlParser.parsePostPermalinkForPinnedComment(
+            html = permalinkHtml,
+            pageId = "100044561550831",
+            pageName = "NASA",
+            canonicalUrl = "https://www.facebook.com/NASA",
+        )
+        assertNotNull(pinned)
+        pinned!!
+        assertEquals("222", pinned.commentId)
+        assertTrue(pinned.isExplicitlyPinned)
+        assertEquals("Read the full mission guide here:", pinned.text)
+        assertEquals(listOf("https://nasa.gov/dragonfly"), pinned.extractedUrls)
+    }
+
+    @Test
+    fun mergeEnrichesPluginPostsWithDesktopPermalinkAndPinnedComment() {
+        val plugin = FacebookProfileData(
+            canonicalUrl = "https://www.facebook.com/NASA",
+            pageId = "100044561550831",
+            name = "NASA",
+            posts = listOf(
+                FacebookPostData(
+                    fingerprint = "plugin-fp",
+                    createdAtSec = 1795200000L,
+                    text = "New James Webb deep field photo released today!",
+                    permalinkUrl = "https://www.facebook.com/NASA",
+                    imageUrls = listOf("https://scontent.example.net/webb.jpg"),
+                ),
+            ),
+        )
+        val pinned = FacebookPinnedCommentData(
+            fingerprint = "comment-fp",
+            commentId = "555",
+            text = "Full-res download: https://webbtelescope.org/deep-field",
+            extractedUrls = listOf("https://webbtelescope.org/deep-field"),
+            isExplicitlyPinned = true,
+        )
+        val desktop = FacebookProfileData(
+            canonicalUrl = "https://www.facebook.com/NASA",
+            pageId = "100044561550831",
+            name = "NASA",
+            posts = listOf(
+                FacebookPostData(
+                    fingerprint = "desktop-fp",
+                    postId = "987654321",
+                    createdAtSec = 1795200000L,
+                    text = "New James Webb deep field photo released today!",
+                    permalinkUrl = "https://www.facebook.com/NASA/posts/pfbidWebb123",
+                    pinnedComment = pinned,
+                ),
+            ),
+        )
+
+        val merged = FacebookHtmlParser.merge(plugin, desktop)
+        assertEquals(1, merged.posts.size)
+        val post = merged.posts.first()
+        assertEquals("plugin-fp", post.fingerprint)
+        assertEquals("987654321", post.postId)
+        assertEquals("https://www.facebook.com/NASA/posts/pfbidWebb123", post.permalinkUrl)
+        assertEquals(pinned, post.pinnedComment)
+    }
 }

@@ -6,6 +6,38 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-11-21
+
+### Added — Tools tab & Facebook Bridge
+
+- **Tools tab (`MEDIA | TOOLS | SETTINGS`)** in the bottom navigation bar,
+  matching upstream T-Bone's toolbox pattern.
+- **Facebook Bridge** (`social.tbone.bridge`):
+  - Automatically generates a dedicated local-key Nostr account mirroring the
+    Facebook profile's name, bio, profile picture, and cover banner (re-hosted
+    via Blossom) without switching away from the active account.
+  - Periodic Android `AlarmManager` wakeup sync (`RTC_WAKEUP`, configurable
+    interval down to 15 minutes, survives reboot and package updates, cleared on
+    duress wipe).
+  - Downloads post images (including albums and shared stories), strips EXIF via
+    `MediaProcessor`, uploads to Blossom, and publishes kind-1 notes with NIP-92
+    `imeta` and NIP-12 `#hashtag` tags.
+  - **Pinned author comment bridging**: detects pinned/top comments authored by
+    the same Facebook account (such as follow-up links or photos), unwraps
+    `l.facebook.com` redirect shims, uploads comment photos to Blossom, and
+    publishes them as NIP-10 kind-1 replies under the bridged post (Room v20,
+    migration 19→20).
+  - **Encrypted bridge export & import (`.tpost-bridge`)**: exports a complete
+    bridge — Nostr private key, relay list, settings, and bridged-post
+    deduplication history — encrypted with PBKDF2-HMAC-SHA256 (310,000
+    iterations) + AES-256-GCM so a bridge account can be moved seamlessly to
+    another phone.
+
+### Fixed
+
+- Enabled v1, v2, and v3 APK signing schemes on `debug` builds to match
+  `release` compatibility on GrapheneOS and strict Android package installers.
+
 ## [0.3.0] — 2026-11-04
 
 T-Post stops pretending to be a note client. The composer is gone; in its place

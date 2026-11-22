@@ -30,6 +30,8 @@ import social.tbone.nostr.EventKind
 import social.tbone.nostr.NostrJson
 import social.tbone.nostr.ProfileContent
 import social.tbone.nostr.UnsignedEvent
+import social.tbone.nostr.hexToBytes
+import social.tbone.nostr.toHex
 import social.tbone.profile.ProfileRepository
 import social.tbone.settings.AppSettings
 import timber.log.Timber
@@ -88,6 +90,7 @@ class FacebookBridgeManager @Inject constructor(
         syncIntervalMinutes: Int,
         initialBackfill: BridgeInitialBackfill = BridgeInitialBackfill.FUTURE_ONLY,
         includeSourceLink: Boolean = false,
+        bridgePinnedComments: Boolean = true,
         onStep: (BridgeCreationStep) -> Unit = {},
     ): FacebookBridgeEntity = withContext(Dispatchers.IO) {
         val canonicalUrl = FacebookUrlNormalizer.normalize(rawProfileInput)
@@ -104,7 +107,11 @@ class FacebookBridgeManager @Inject constructor(
 
         // 1. Fetch profile metadata + initial timeline posts from Facebook.
         onStep(BridgeCreationStep.FETCHING_PROFILE)
-        val profile = fetcher.fetch(canonicalUrl, enrichProfile = true)
+        val profile = fetcher.fetch(
+            canonicalUrl = canonicalUrl,
+            enrichProfile = true,
+            includeDesktopForComments = bridgePinnedComments,
+        )
 
         // 2. Generate a dedicated local secp256k1 account for this bridge.
         val (localSigner, encryptedPrivkey) = LocalKeySigner.generate()
@@ -183,6 +190,7 @@ class FacebookBridgeManager @Inject constructor(
             syncIntervalMinutes = interval,
             enabled = true,
             includeSourceLink = includeSourceLink,
+            bridgePinnedComments = bridgePinnedComments,
             createdAt = now,
             lastSyncAt = now,
             lastStatus = if (metadataReport.succeeded) "profile created" else "profile saved locally (relay retry pending)",
@@ -205,6 +213,7 @@ class FacebookBridgeManager @Inject constructor(
                     textPreview = previewOf(post),
                     mediaCount = post.imageUrls.size,
                     syncedAt = now,
+                    permalinkUrl = post.permalinkUrl,
                 ),
             )
         }
@@ -212,14 +221,42 @@ class FacebookBridgeManager @Inject constructor(
         var publishedCount = 0
         var uploadedImages = 0
         var publishError: String? = null
+        var permalinkFetchesRemaining = MAX_PERMALINK_FETCHES_PER_SYNC
         for (post in toPublish) {
             runCatching {
-                val (eventId, mediaCount) = publishPostToNostr(
+                val (eventId, parentCreatedAt, mediaCount) = publishPostToNostr(
                     bridge = bridge,
                     post = post,
                     signer = signer,
                     relays = relays,
                 )
+                var pinnedFp: String? = null
+                var pinnedEventId: String? = null
+                if (bridge.bridgePinnedComments) {
+                    val pinned = resolvePinnedComment(
+                        bridge = bridge,
+                        post = post,
+                        canFetchPermalink = permalinkFetchesRemaining > 0,
+                        onPermalinkFetched = { permalinkFetchesRemaining-- },
+                    )
+                    if (pinned != null) {
+                        runCatching {
+                            val (replyId, replyMediaCount) = publishPinnedCommentReply(
+                                bridge = bridge,
+                                parentEventId = eventId,
+                                parentCreatedAtSec = parentCreatedAt,
+                                comment = pinned,
+                                signer = signer,
+                                relays = relays,
+                            )
+                            pinnedFp = pinned.fingerprint
+                            pinnedEventId = replyId
+                            uploadedImages += replyMediaCount
+                        }.onFailure { ce ->
+                            Timber.w(ce, "fb-bridge: initial pinned comment failed for bridge=%d", bridgeId)
+                        }
+                    }
+                }
                 dao.insertPost(
                     FacebookBridgedPostEntity(
                         bridgeId = bridgeId,
@@ -229,6 +266,9 @@ class FacebookBridgeManager @Inject constructor(
                         textPreview = previewOf(post),
                         mediaCount = mediaCount,
                         syncedAt = System.currentTimeMillis(),
+                        permalinkUrl = post.permalinkUrl,
+                        pinnedCommentFingerprint = pinnedFp,
+                        pinnedCommentEventId = pinnedEventId,
                     ),
                 )
                 publishedCount++
@@ -288,7 +328,16 @@ class FacebookBridgeManager @Inject constructor(
                 val relays = account?.effectiveRelays()?.ifEmpty { Tunables.NEW_INSTALL_RELAYS }
                     ?: Tunables.NEW_INSTALL_RELAYS
 
-                val fetched = fetcher.fetch(bridge.fbUrl, enrichProfile = false)
+                val fetched = fetcher.fetch(
+                    canonicalUrl = bridge.fbUrl,
+                    enrichProfile = false,
+                    includeDesktopForComments = bridge.bridgePinnedComments,
+                )
+                val effectiveBridge = if (fetched.pageId != null && bridge.fbPageId == null) {
+                    bridge.copy(fbPageId = fetched.pageId)
+                } else {
+                    bridge
+                }
                 val processed = dao.getProcessedFingerprints(bridge.id).toHashSet()
 
                 val newPosts = fetched.posts
@@ -296,17 +345,47 @@ class FacebookBridgeManager @Inject constructor(
                     .sortedBy { it.createdAtSec } // oldest first so feed chronology stays natural
 
                 var publishedCount = 0
+                var pinnedCommentsPublished = 0
                 var mediaUploaded = 0
                 var firstFailure: String? = null
+                var permalinkFetchesRemaining = MAX_PERMALINK_FETCHES_PER_SYNC
 
                 for (post in newPosts) {
                     try {
-                        val (eventId, mediaCount) = publishPostToNostr(
-                            bridge = bridge,
+                        val (eventId, parentCreatedAt, mediaCount) = publishPostToNostr(
+                            bridge = effectiveBridge,
                             post = post,
                             signer = signer,
                             relays = relays,
                         )
+                        var pinnedFp: String? = null
+                        var pinnedEventId: String? = null
+                        if (effectiveBridge.bridgePinnedComments) {
+                            val pinned = resolvePinnedComment(
+                                bridge = effectiveBridge,
+                                post = post,
+                                canFetchPermalink = permalinkFetchesRemaining > 0,
+                                onPermalinkFetched = { permalinkFetchesRemaining-- },
+                            )
+                            if (pinned != null) {
+                                runCatching {
+                                    val (replyId, replyMediaCount) = publishPinnedCommentReply(
+                                        bridge = effectiveBridge,
+                                        parentEventId = eventId,
+                                        parentCreatedAtSec = parentCreatedAt,
+                                        comment = pinned,
+                                        signer = signer,
+                                        relays = relays,
+                                    )
+                                    pinnedFp = pinned.fingerprint
+                                    pinnedEventId = replyId
+                                    pinnedCommentsPublished++
+                                    mediaUploaded += replyMediaCount
+                                }.onFailure { ce ->
+                                    Timber.w(ce, "fb-bridge: failed publishing pinned comment for post %s", post.fingerprint)
+                                }
+                            }
+                        }
                         dao.insertPost(
                             FacebookBridgedPostEntity(
                                 bridgeId = bridge.id,
@@ -316,6 +395,9 @@ class FacebookBridgeManager @Inject constructor(
                                 textPreview = previewOf(post),
                                 mediaCount = mediaCount,
                                 syncedAt = System.currentTimeMillis(),
+                                permalinkUrl = post.permalinkUrl,
+                                pinnedCommentFingerprint = pinnedFp,
+                                pinnedCommentEventId = pinnedEventId,
                             ),
                         )
                         publishedCount++
@@ -323,6 +405,57 @@ class FacebookBridgeManager @Inject constructor(
                     } catch (e: Exception) {
                         Timber.w(e, "fb-bridge: failed publishing post %s for bridge=%d", post.fingerprint, bridge.id)
                         if (firstFailure == null) firstFailure = e.message ?: "Publish failed"
+                    }
+                }
+
+                // Also check recently bridged posts for newly pinned author comments
+                // (common when a page posts first and drops/pins a link comment minutes later).
+                if (effectiveBridge.bridgePinnedComments) {
+                    val fetchedByFingerprint = fetched.posts.associateBy { it.fingerprint }
+                    val recentNeedingCheck = dao.getRecentPostsWithoutPinnedComment(bridge.id, limit = 3)
+                    for (row in recentNeedingCheck) {
+                        val freshPost = fetchedByFingerprint[row.postFingerprint]
+                        val permalink = freshPost?.permalinkUrl
+                            ?.takeIf { FacebookHtmlParser.isPostPermalink(it, effectiveBridge.fbUrl) }
+                            ?: row.permalinkUrl?.takeIf { FacebookHtmlParser.isPostPermalink(it, effectiveBridge.fbUrl) }
+
+                        if (permalink != null && row.permalinkUrl != permalink) {
+                            dao.updatePostPermalink(row.id, permalink)
+                        }
+
+                        val pinned = freshPost?.pinnedComment ?: if (permalink != null && permalinkFetchesRemaining > 0) {
+                            permalinkFetchesRemaining--
+                            runCatching {
+                                fetcher.fetchPinnedCommentForPost(
+                                    permalinkUrl = permalink,
+                                    pageId = effectiveBridge.fbPageId,
+                                    pageName = effectiveBridge.fbName,
+                                    canonicalUrl = effectiveBridge.fbUrl,
+                                )
+                            }.onFailure { ce ->
+                                Timber.w(ce, "fb-bridge: permalink comment check failed for %s", permalink)
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
+
+                        if (pinned != null && pinned.fingerprint != row.pinnedCommentFingerprint) {
+                            runCatching {
+                                val (replyId, replyMediaCount) = publishPinnedCommentReply(
+                                    bridge = effectiveBridge,
+                                    parentEventId = row.nostrEventId,
+                                    parentCreatedAtSec = row.fbCreatedAt,
+                                    comment = pinned,
+                                    signer = signer,
+                                    relays = relays,
+                                )
+                                dao.markPinnedCommentBridged(row.id, pinned.fingerprint, replyId)
+                                pinnedCommentsPublished++
+                                mediaUploaded += replyMediaCount
+                            }.onFailure { ce ->
+                                Timber.w(ce, "fb-bridge: follow-up pinned comment publish failed for post=%d", row.id)
+                            }
+                        }
                     }
                 }
 
@@ -335,9 +468,17 @@ class FacebookBridgeManager @Inject constructor(
                 }
 
                 val statusText = when {
-                    publishedCount > 0 && firstFailure == null ->
-                        "synced $publishedCount new post${if (publishedCount == 1) "" else "s"}" +
-                            if (mediaUploaded > 0) " ($mediaUploaded photo${if (mediaUploaded == 1) "" else "s"})" else ""
+                    publishedCount > 0 && firstFailure == null -> buildString {
+                        append("synced $publishedCount new post${if (publishedCount == 1) "" else "s"}")
+                        if (pinnedCommentsPublished > 0) {
+                            append(" + $pinnedCommentsPublished pinned comment${if (pinnedCommentsPublished == 1) "" else "s"}")
+                        }
+                        if (mediaUploaded > 0) {
+                            append(" ($mediaUploaded photo${if (mediaUploaded == 1) "" else "s"})")
+                        }
+                    }
+                    pinnedCommentsPublished > 0 && firstFailure == null ->
+                        "synced $pinnedCommentsPublished pinned comment${if (pinnedCommentsPublished == 1) "" else "s"}"
                     publishedCount > 0 && firstFailure != null ->
                         "synced $publishedCount, some failed"
                     firstFailure != null -> "sync failed"
@@ -357,6 +498,7 @@ class FacebookBridgeManager @Inject constructor(
                 BridgeSyncResult(
                     bridgeId = bridge.id,
                     postsPublished = publishedCount,
+                    pinnedCommentsPublished = pinnedCommentsPublished,
                     mediaUploaded = mediaUploaded,
                     totalFetched = fetched.posts.size,
                     error = firstFailure,
@@ -481,6 +623,241 @@ class FacebookBridgeManager @Inject constructor(
         dao.update(bridge.copy(includeSourceLink = include))
     }
 
+    /** Toggles whether pinned comments by the same Facebook account are bridged as NIP-10 replies. */
+    suspend fun setBridgePinnedComments(bridgeId: Long, enabled: Boolean) = withContext(Dispatchers.IO) {
+        val bridge = dao.getById(bridgeId) ?: return@withContext
+        dao.update(bridge.copy(bridgePinnedComments = enabled))
+    }
+
+    /**
+     * Exports a complete bridge — its Nostr account private key, relay list,
+     * bridge configuration, and full deduplication history — as a passphrase-
+     * encrypted `.tpost-bridge` byte array ready to save and move to another phone.
+     *
+     * Returns `(suggestedFileName, encryptedBytes)`.
+     */
+    suspend fun exportBridge(
+        bridgeId: Long,
+        passphrase: String,
+    ): Pair<String, ByteArray> = withContext(Dispatchers.IO) {
+        val bridge = dao.getById(bridgeId)
+            ?: throw IllegalStateException("Bridge not found.")
+        val account = accountRepository.getAccount(bridge.nostrPubkey)
+            ?: throw IllegalStateException("Bridge Nostr account not found.")
+        val encryptedPrivkey = accountRepository.getEncryptedPrivkey(bridge.nostrPubkey).first()
+            ?: throw IllegalStateException("Bridge local private key is not available on this device.")
+
+        val rawPrivkey = LocalKeySigner(bridge.nostrPubkey, encryptedPrivkey).exportRawPrivkey()
+        val payload = try {
+            val posts = dao.getAllPostsForBridge(bridge.id)
+            FacebookBridgeBackupPayload(
+                formatVersion = FacebookBridgeBackupPayload.CURRENT_FORMAT_VERSION,
+                exportedAt = System.currentTimeMillis(),
+                account = ExportedBridgeAccount(
+                    pubkey = account.pubkey,
+                    privkeyHex = rawPrivkey.toHex(),
+                    displayName = account.displayName,
+                    pictureUrl = account.pictureUrl,
+                    relays = account.relays,
+                    relayListConfigured = account.relayListConfigured,
+                ),
+                bridge = ExportedBridgeConfig(
+                    fbUrl = bridge.fbUrl,
+                    fbPageId = bridge.fbPageId,
+                    fbName = bridge.fbName,
+                    fbBio = bridge.fbBio,
+                    fbAvatarUrl = bridge.fbAvatarUrl,
+                    nostrPubkey = bridge.nostrPubkey,
+                    nostrAvatarUrl = bridge.nostrAvatarUrl,
+                    nostrBannerUrl = bridge.nostrBannerUrl,
+                    syncIntervalMinutes = bridge.syncIntervalMinutes,
+                    enabled = bridge.enabled,
+                    includeSourceLink = bridge.includeSourceLink,
+                    bridgePinnedComments = bridge.bridgePinnedComments,
+                    createdAt = bridge.createdAt,
+                    lastSyncAt = bridge.lastSyncAt,
+                    lastStatus = bridge.lastStatus,
+                    syncedPostCount = bridge.syncedPostCount,
+                ),
+                bridgedPosts = posts.map { row ->
+                    ExportedBridgedPost(
+                        postFingerprint = row.postFingerprint,
+                        fbCreatedAt = row.fbCreatedAt,
+                        nostrEventId = row.nostrEventId,
+                        textPreview = row.textPreview,
+                        mediaCount = row.mediaCount,
+                        syncedAt = row.syncedAt,
+                        permalinkUrl = row.permalinkUrl,
+                        pinnedCommentFingerprint = row.pinnedCommentFingerprint,
+                        pinnedCommentEventId = row.pinnedCommentEventId,
+                    )
+                },
+            )
+        } finally {
+            rawPrivkey.fill(0)
+        }
+
+        val encryptedBytes = FacebookBridgeBackupCrypto.encrypt(payload, passphrase)
+        val fileName = FacebookBridgeBackupCrypto.suggestedFileName(bridge.fbName)
+        Timber.i(
+            "fb-bridge: exported bridge=%d (%s) with %d post records",
+            bridge.id,
+            bridge.fbName,
+            payload.bridgedPosts.size,
+        )
+        fileName to encryptedBytes
+    }
+
+    /**
+     * Decrypts a `.tpost-bridge` backup file, imports its Nostr private key into
+     * this phone's Android Keystore, restores the bridge account, configuration,
+     * and bridged-post deduplication log, and schedules its wakeup alarm if enabled.
+     */
+    suspend fun importBridge(
+        encryptedBytes: ByteArray,
+        passphrase: String,
+    ): FacebookBridgeEntity = withContext(Dispatchers.IO) {
+        val payload = FacebookBridgeBackupCrypto.decrypt(encryptedBytes, passphrase)
+
+        val rawPrivkey = payload.account.privkeyHex.hexToBytes()
+        val (localSigner, reEncryptedPrivkey) = try {
+            LocalKeySigner.fromRawPrivkey(rawPrivkey)
+        } finally {
+            rawPrivkey.fill(0)
+        }
+
+        if (!localSigner.pubkey.equals(payload.account.pubkey, ignoreCase = true)) {
+            throw IllegalArgumentException("Backup private key does not match its public key.")
+        }
+
+        val normalizedFbUrl = FacebookUrlNormalizer.normalize(payload.bridge.fbUrl)
+            ?: payload.bridge.fbUrl
+
+        val existingByUrl = dao.getByFbUrl(normalizedFbUrl)
+        val existingByKey = dao.getByNostrPubkey(localSigner.pubkey)
+
+        if (existingByUrl != null && existingByUrl.nostrPubkey != localSigner.pubkey) {
+            throw IllegalStateException(
+                "A bridge for ${existingByUrl.fbName} already exists with a different Nostr account. Delete it first to import this backup.",
+            )
+        }
+        if (existingByKey != null && existingByKey.fbUrl != normalizedFbUrl) {
+            throw IllegalStateException(
+                "This bridge's Nostr key is already assigned to ${existingByKey.fbName}.",
+            )
+        }
+
+        // Restore or update the dedicated local Nostr account without changing the active account.
+        val restoredRelays = payload.account.relays.filter { it.startsWith("wss://") }
+            .ifEmpty { resolveRelaysForNewBridge() }
+        val restoredAccount = Account(
+            pubkey = localSigner.pubkey,
+            displayName = payload.account.displayName ?: payload.bridge.fbName,
+            pictureUrl = payload.account.pictureUrl ?: payload.bridge.nostrAvatarUrl,
+            signerType = SignerType.LOCAL_KEY,
+            relays = restoredRelays,
+            relayListConfigured = payload.account.relayListConfigured,
+        )
+        val existingAccount = accountRepository.getAccount(localSigner.pubkey)
+        accountRepository.addAccount(
+            account = restoredAccount,
+            encryptedPrivkey = reEncryptedPrivkey,
+            makeActive = false,
+        )
+        if (existingAccount != null) {
+            accountRepository.updateAccount(restoredAccount)
+        }
+
+        val interval = payload.bridge.syncIntervalMinutes
+            .coerceAtLeast(FacebookBridgeAlarmScheduler.MIN_INTERVAL_MINUTES)
+        val now = System.currentTimeMillis()
+
+        val bridgeId: Long
+        var savedBridge: FacebookBridgeEntity
+        val existing = existingByKey ?: existingByUrl
+        if (existing != null) {
+            bridgeId = existing.id
+            savedBridge = existing.copy(
+                fbUrl = normalizedFbUrl,
+                fbPageId = payload.bridge.fbPageId ?: existing.fbPageId,
+                fbName = payload.bridge.fbName,
+                fbBio = payload.bridge.fbBio,
+                fbAvatarUrl = payload.bridge.fbAvatarUrl ?: existing.fbAvatarUrl,
+                nostrAvatarUrl = payload.bridge.nostrAvatarUrl ?: existing.nostrAvatarUrl,
+                nostrBannerUrl = payload.bridge.nostrBannerUrl ?: existing.nostrBannerUrl,
+                syncIntervalMinutes = interval,
+                enabled = payload.bridge.enabled,
+                includeSourceLink = payload.bridge.includeSourceLink,
+                bridgePinnedComments = payload.bridge.bridgePinnedComments,
+                lastStatus = "imported backup",
+                lastError = null,
+            )
+            dao.update(savedBridge)
+        } else {
+            val newEntity = FacebookBridgeEntity(
+                fbUrl = normalizedFbUrl,
+                fbPageId = payload.bridge.fbPageId,
+                fbName = payload.bridge.fbName,
+                fbBio = payload.bridge.fbBio,
+                fbAvatarUrl = payload.bridge.fbAvatarUrl,
+                nostrPubkey = localSigner.pubkey,
+                nostrAvatarUrl = payload.bridge.nostrAvatarUrl,
+                nostrBannerUrl = payload.bridge.nostrBannerUrl,
+                syncIntervalMinutes = interval,
+                enabled = payload.bridge.enabled,
+                includeSourceLink = payload.bridge.includeSourceLink,
+                bridgePinnedComments = payload.bridge.bridgePinnedComments,
+                createdAt = payload.bridge.createdAt.takeIf { it > 0L } ?: now,
+                lastSyncAt = payload.bridge.lastSyncAt,
+                lastStatus = "imported backup",
+                lastError = null,
+                syncedPostCount = payload.bridge.syncedPostCount,
+            )
+            bridgeId = dao.insert(newEntity)
+            savedBridge = newEntity.copy(id = bridgeId)
+        }
+
+        // Restore full bridged-post deduplication log so old posts are never re-published.
+        for (post in payload.bridgedPosts) {
+            dao.insertPost(
+                FacebookBridgedPostEntity(
+                    bridgeId = bridgeId,
+                    postFingerprint = post.postFingerprint,
+                    fbCreatedAt = post.fbCreatedAt,
+                    nostrEventId = post.nostrEventId,
+                    textPreview = post.textPreview,
+                    mediaCount = post.mediaCount,
+                    syncedAt = post.syncedAt,
+                    permalinkUrl = post.permalinkUrl,
+                    pinnedCommentFingerprint = post.pinnedCommentFingerprint,
+                    pinnedCommentEventId = post.pinnedCommentEventId,
+                ),
+            )
+        }
+
+        val totalSynced = dao.countPublishedPosts(bridgeId).coerceAtLeast(payload.bridge.syncedPostCount)
+        val nextSyncAt = if (savedBridge.enabled) {
+            alarmScheduler.schedule(savedBridge)
+        } else {
+            alarmScheduler.cancel(bridgeId)
+            null
+        }
+        savedBridge = savedBridge.copy(
+            nextSyncAt = nextSyncAt,
+            syncedPostCount = totalSynced,
+            lastStatus = "imported · ${payload.bridgedPosts.size} posts preserved",
+        )
+        dao.update(savedBridge)
+        Timber.i(
+            "fb-bridge: imported bridge=%d (%s) pubkey=%s posts=%d",
+            savedBridge.id,
+            savedBridge.fbName,
+            savedBridge.nostrPubkey.take(10),
+            payload.bridgedPosts.size,
+        )
+        savedBridge
+    }
+
     /**
      * Removes a bridge, cancels its alarm, and optionally deletes the generated
      * Nostr account from [AccountRepository].
@@ -526,7 +903,7 @@ class FacebookBridgeManager @Inject constructor(
         post: FacebookPostData,
         signer: NostrSigner,
         relays: List<String>,
-    ): Pair<String, Int> {
+    ): Triple<String, Long, Int> {
         val uploadedMedia = mutableListOf<UploadedBridgeMedia>()
         val compress = appSettings.blossomCompress.value
 
@@ -564,6 +941,78 @@ class FacebookBridgeManager @Inject constructor(
         val report = relayPublisher.publish(signed, relays)
         if (!report.succeeded) {
             error("No Nostr relay accepted the note (tried ${relays.size} relays)")
+        }
+        return Triple(signed.id, signed.createdAt, uploadedMedia.size)
+    }
+
+    private suspend fun resolvePinnedComment(
+        bridge: FacebookBridgeEntity,
+        post: FacebookPostData,
+        canFetchPermalink: Boolean,
+        onPermalinkFetched: () -> Unit,
+    ): FacebookPinnedCommentData? {
+        post.pinnedComment?.takeIf { it.hasPublishableContent }?.let { return it }
+        if (!canFetchPermalink) return null
+        val permalink = post.permalinkUrl
+            ?.takeIf { FacebookHtmlParser.isPostPermalink(it, bridge.fbUrl) }
+            ?: return null
+        onPermalinkFetched()
+        return runCatching {
+            fetcher.fetchPinnedCommentForPost(
+                permalinkUrl = permalink,
+                pageId = bridge.fbPageId,
+                pageName = bridge.fbName,
+                canonicalUrl = bridge.fbUrl,
+            )
+        }.onFailure { e ->
+            Timber.w(e, "fb-bridge: permalink comment fetch failed for %s", permalink)
+        }.getOrNull()
+    }
+
+    private suspend fun publishPinnedCommentReply(
+        bridge: FacebookBridgeEntity,
+        parentEventId: String,
+        parentCreatedAtSec: Long,
+        comment: FacebookPinnedCommentData,
+        signer: NostrSigner,
+        relays: List<String>,
+    ): Pair<String, Int> {
+        val uploadedMedia = mutableListOf<UploadedBridgeMedia>()
+        val compress = appSettings.blossomCompress.value
+
+        for ((idx, imageUrl) in comment.imageUrls.withIndex()) {
+            runCatching {
+                uploadRemoteImageToBlossom(
+                    imageUrl = imageUrl,
+                    signer = signer,
+                    maxBytes = null,
+                    compress = compress,
+                    alt = "Comment photo ${idx + 1} from ${bridge.fbName}",
+                    prefix = "fb-comment",
+                )
+            }.onSuccess { uploadedMedia += it }
+                .onFailure { e ->
+                    Timber.w(e, "fb-bridge: comment image Blossom upload failed for %s", comment.fingerprint)
+                }
+        }
+
+        val relayHint = relays.firstOrNull().orEmpty()
+        val unsigned = FacebookBridgeNoteBuilder.buildPinnedCommentReply(
+            pubkey = signer.pubkey,
+            parentEventId = parentEventId,
+            parentCreatedAtSec = parentCreatedAtSec,
+            comment = comment,
+            uploadedMedia = uploadedMedia,
+            relayHint = relayHint,
+        )
+        if (unsigned.content.isBlank()) {
+            error("Pinned comment had no publishable content")
+        }
+
+        val signed = signer.signEvent(unsigned).getOrThrow()
+        val report = relayPublisher.publish(signed, relays)
+        if (!report.succeeded) {
+            error("No Nostr relay accepted the pinned comment reply")
         }
         return signed.id to uploadedMedia.size
     }
@@ -689,5 +1138,9 @@ class FacebookBridgeManager @Inject constructor(
         } else {
             "[post]"
         }
+    }
+
+    companion object {
+        private const val MAX_PERMALINK_FETCHES_PER_SYNC = 3
     }
 }

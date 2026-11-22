@@ -91,4 +91,91 @@ object FacebookBridgeNoteBuilder {
             content = content,
         )
     }
+
+    /**
+     * Converts a pinned (or top) comment authored by the same Facebook account
+     * into a Nostr NIP-10 kind-1 reply pointing to [parentEventId] as `"root"`.
+     */
+    fun buildPinnedCommentReply(
+        pubkey: String,
+        parentEventId: String,
+        parentCreatedAtSec: Long,
+        comment: FacebookPinnedCommentData,
+        uploadedMedia: List<UploadedBridgeMedia>,
+        relayHint: String = "",
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): UnsignedEvent {
+        val parts = mutableListOf<String>()
+
+        val commentText = comment.text.trim()
+        if (commentText.isNotEmpty()) {
+            parts += commentText
+        }
+
+        // Append any extracted link URLs (e.g. from comment link cards or entity ranges)
+        // that aren't already visible verbatim in the comment text.
+        val missingUrls = comment.extractedUrls.filter { url ->
+            url.isNotBlank() && !commentText.contains(url, ignoreCase = true)
+        }
+        if (missingUrls.isNotEmpty()) {
+            parts += missingUrls.joinToString("\n")
+        }
+
+        if (uploadedMedia.isNotEmpty()) {
+            parts += uploadedMedia.joinToString("\n") { it.url }
+        }
+
+        val content = parts.joinToString("\n\n").trim()
+
+        val tags = mutableListOf<JsonArray>()
+        // NIP-10 explicit root reply tag so every Nostr client threads the
+        // author's pinned link/comment directly underneath the bridged post.
+        tags += JsonArray(
+            listOf(
+                JsonPrimitive("e"),
+                JsonPrimitive(parentEventId),
+                JsonPrimitive(relayHint),
+                JsonPrimitive("root"),
+            ),
+        )
+        tags += JsonArray(
+            listOf(
+                JsonPrimitive("p"),
+                JsonPrimitive(pubkey),
+            ),
+        )
+
+        for (media in uploadedMedia) {
+            val fields = mutableListOf("imeta", "url ${media.url}", "m ${media.mime}")
+            if (media.sha256.isNotBlank()) fields += "x ${media.sha256}"
+            if (media.sizeBytes > 0L) fields += "size ${media.sizeBytes}"
+            if (media.width != null && media.height != null && media.width > 0 && media.height > 0) {
+                fields += "dim ${media.width}x${media.height}"
+            }
+            tags += JsonArray(fields.map { JsonPrimitive(it) })
+        }
+
+        val seenTags = LinkedHashSet<String>()
+        for (m in HASHTAG_REGEX.findAll(content)) {
+            val tag = m.groupValues[1].lowercase()
+            if (seenTags.add(tag)) {
+                tags += JsonArray(listOf(JsonPrimitive("t"), JsonPrimitive(tag)))
+            }
+        }
+
+        val candidateTime = when {
+            comment.createdAtSec in (nowSec - MAX_BACKDATE_SEC)..nowSec -> comment.createdAtSec
+            else -> nowSec
+        }
+        val minReplyTime = (parentCreatedAtSec + 1L).coerceAtMost(nowSec)
+        val createdAt = maxOf(candidateTime, minReplyTime)
+
+        return UnsignedEvent(
+            pubkey = pubkey,
+            createdAt = createdAt,
+            kind = EventKind.TEXT_NOTE,
+            tags = tags,
+            content = content,
+        )
+    }
 }

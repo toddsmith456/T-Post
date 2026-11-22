@@ -14,6 +14,35 @@ data class FacebookProfileData(
 )
 
 /**
+ * A pinned (or top) comment authored by the same Facebook account as the
+ * bridged post (commonly used to share an article link, call-to-action, or
+ * follow-up photo in the comments).
+ */
+data class FacebookPinnedCommentData(
+    /** Stable deduplication key (comment ID or deterministic hash). */
+    val fingerprint: String,
+    /** Numeric or encoded Facebook comment identifier when present. */
+    val commentId: String? = null,
+    /** Author name reported on the comment. */
+    val authorName: String = "",
+    /** Author ID reported on the comment. */
+    val authorId: String? = null,
+    /** Unix timestamp in seconds when the comment was posted (0 if omitted). */
+    val createdAtSec: Long = 0L,
+    /** Comment body text. */
+    val text: String = "",
+    /** Clean external URLs extracted from comment text/ranges/attachments. */
+    val extractedUrls: List<String> = emptyList(),
+    /** Image URLs attached to the comment, in display order. */
+    val imageUrls: List<String> = emptyList(),
+    /** True when Facebook's payload explicitly marked this comment as pinned. */
+    val isExplicitlyPinned: Boolean = false,
+) {
+    val hasPublishableContent: Boolean
+        get() = text.isNotBlank() || extractedUrls.isNotEmpty() || imageUrls.isNotEmpty()
+}
+
+/**
  * One public Facebook post extracted from a profile/page timeline.
  */
 data class FacebookPostData(
@@ -37,6 +66,8 @@ data class FacebookPostData(
     val permalinkUrl: String? = null,
     /** Image URLs attached to the post (album photos or single photo), in display order. */
     val imageUrls: List<String> = emptyList(),
+    /** Pinned/top comment authored by the same Facebook account, when detected. */
+    val pinnedComment: FacebookPinnedCommentData? = null,
 ) {
     /** True if the post carries any text, shared text, link, or image worth publishing. */
     val hasPublishableContent: Boolean
@@ -78,6 +109,7 @@ data class UploadedBridgeMedia(
 data class BridgeSyncResult(
     val bridgeId: Long,
     val postsPublished: Int = 0,
+    val pinnedCommentsPublished: Int = 0,
     val mediaUploaded: Int = 0,
     val totalFetched: Int = 0,
     val error: String? = null,

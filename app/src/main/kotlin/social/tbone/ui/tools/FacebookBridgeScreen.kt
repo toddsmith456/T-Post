@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Refresh
@@ -57,6 +61,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -68,6 +74,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import social.tbone.bridge.BridgeInitialBackfill
 import social.tbone.bridge.FacebookBridgeAlarmScheduler
+import social.tbone.bridge.FacebookBridgeBackupCrypto
 import social.tbone.bridge.FacebookUrlNormalizer
 import social.tbone.db.FacebookBridgeEntity
 import social.tbone.nostr.Nip19
@@ -107,8 +114,23 @@ fun FacebookBridgeScreen(
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editingIntervalBridge by remember { mutableStateOf<FacebookBridgeEntity?>(null) }
+    var exportingBridge by remember { mutableStateOf<FacebookBridgeEntity?>(null) }
     var deletingBridge by remember { mutableStateOf<FacebookBridgeEntity?>(null) }
     var expandedHistoryBridgeId by remember { mutableStateOf<Long?>(null) }
+
+    val saveBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        viewModel.writePendingExportToUri(uri)
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.loadBackupFileForImport(uri)
+        }
+    }
 
     // Re-check exact-alarm permission when returning from Android Settings.
     DisposableEffect(lifecycleOwner) {
@@ -154,6 +176,26 @@ fun FacebookBridgeScreen(
                 style = BonyType.body.copy(color = BonyColors.Text),
                 modifier = Modifier.weight(1f),
             )
+            Row(
+                modifier = Modifier
+                    .appBorder(1.dp, BonyColors.Rule)
+                    .clickable { openBackupLauncher.launch(arrayOf("*/*")) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FileDownload,
+                    contentDescription = "Import encrypted bridge backup",
+                    tint = BonyColors.TextMute,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "IMPORT",
+                    style = BonyType.tag.copy(color = BonyColors.TextMute),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
             Row(
                 modifier = Modifier
                     .appBorder(1.dp, BonyColors.Accent)
@@ -262,6 +304,7 @@ fun FacebookBridgeScreen(
         if (state.bridges.isEmpty()) {
             EmptyBridgesState(
                 onAddClick = { showAddDialog = true },
+                onImportClick = { openBackupLauncher.launch(arrayOf("*/*")) },
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -290,7 +333,12 @@ fun FacebookBridgeScreen(
                         onToggleHistory = {
                             expandedHistoryBridgeId = if (showHistory) null else bridge.id
                         },
+                        onTogglePinnedComments = { viewModel.setBridgePinnedComments(bridge.id, it) },
                         onToggleSourceLink = { viewModel.setIncludeSourceLink(bridge.id, it) },
+                        onExport = {
+                            viewModel.clearBackupDialogError()
+                            exportingBridge = bridge
+                        },
                         onDelete = { deletingBridge = bridge },
                     )
                 }
@@ -305,14 +353,58 @@ fun FacebookBridgeScreen(
             creationStepLabel = state.creationStep?.label,
             error = state.error,
             onDismiss = { if (!state.creating) showAddDialog = false },
-            onCreate = { input, intervalMinutes, backfill, includeLink ->
+            onCreate = { input, intervalMinutes, backfill, includeLink, bridgePinned ->
                 viewModel.createBridge(
                     rawProfileInput = input,
                     syncIntervalMinutes = intervalMinutes,
                     initialBackfill = backfill,
                     includeSourceLink = includeLink,
+                    bridgePinnedComments = bridgePinned,
                     onCreated = { showAddDialog = false },
                 )
+            },
+        )
+    }
+
+    // ── Export Encrypted Bridge Dialog ───────────────────────────────────────
+    exportingBridge?.let { target ->
+        ExportBridgeDialog(
+            bridge = target,
+            exporting = state.exporting,
+            error = state.backupDialogError,
+            onDismiss = {
+                if (!state.exporting) {
+                    viewModel.clearBackupDialogError()
+                    exportingBridge = null
+                }
+            },
+            onExport = { passphrase ->
+                viewModel.prepareExport(
+                    bridgeId = target.id,
+                    bridgeName = target.fbName,
+                    passphrase = passphrase,
+                    onReadyToSave = { suggestedName ->
+                        exportingBridge = null
+                        saveBackupLauncher.launch(suggestedName)
+                    },
+                )
+            },
+        )
+    }
+
+    // ── Import Encrypted Bridge Dialog ───────────────────────────────────────
+    state.pendingImportFileName?.let { fileName ->
+        ImportBridgeDialog(
+            fileName = fileName,
+            importing = state.importing,
+            error = state.backupDialogError,
+            onDismiss = {
+                if (!state.importing) {
+                    viewModel.clearPendingImport()
+                }
+            },
+            onImport = { passphrase ->
+                viewModel.importPendingBackup(passphrase)
             },
         )
     }
@@ -345,6 +437,7 @@ fun FacebookBridgeScreen(
 @Composable
 private fun EmptyBridgesState(
     onAddClick: () -> Unit,
+    onImportClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -379,21 +472,36 @@ private fun EmptyBridgesState(
             text = "Add any public Facebook profile or page. T-Post will:\n" +
                 "• create a new Nostr account matching its name, bio & photo\n" +
                 "• wake up on your schedule via Android alarm\n" +
-                "• re-host post photos to Blossom & publish new posts to Nostr",
+                "• re-host post photos to Blossom, bridge pinned author comments & publish to Nostr\n" +
+                "• export/import encrypted backups to move bridges between phones",
             style = BonyType.meta.copy(color = BonyColors.TextMute),
         )
         Spacer(Modifier.height(18.dp))
-        Box(
-            modifier = Modifier
-                .appBorder(1.dp, BonyColors.Accent)
-                .background(BonyColors.SurfaceAlt)
-                .clickable(onClick = onAddClick)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-        ) {
-            Text(
-                text = "+ ADD FACEBOOK BRIDGE",
-                style = BonyType.tag.copy(color = BonyColors.Accent),
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .appBorder(1.dp, BonyColors.Accent)
+                    .background(BonyColors.SurfaceAlt)
+                    .clickable(onClick = onAddClick)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "+ ADD BRIDGE",
+                    style = BonyType.tag.copy(color = BonyColors.Accent),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .appBorder(1.dp, BonyColors.Rule)
+                    .background(BonyColors.Surface)
+                    .clickable(onClick = onImportClick)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "IMPORT BACKUP",
+                    style = BonyType.tag.copy(color = BonyColors.Text),
+                )
+            }
         }
     }
 }
@@ -411,7 +519,9 @@ private fun BridgeCard(
     onCopyNpub: () -> Unit,
     onEditInterval: () -> Unit,
     onToggleHistory: () -> Unit,
+    onTogglePinnedComments: (Boolean) -> Unit,
     onToggleSourceLink: (Boolean) -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val npub = remember(bridge.nostrPubkey) {
@@ -610,6 +720,15 @@ private fun BridgeCard(
                 onClick = onToggleHistory,
             )
             ActionPill(
+                label = "EXPORT",
+                icon = Icons.Outlined.FileUpload,
+                onClick = onExport,
+            )
+            ActionPill(
+                label = if (bridge.bridgePinnedComments) "PINNED: ON" else "PINNED: OFF",
+                onClick = { onTogglePinnedComments(!bridge.bridgePinnedComments) },
+            )
+            ActionPill(
                 label = if (bridge.includeSourceLink) "LINK: ON" else "LINK: OFF",
                 onClick = { onToggleSourceLink(!bridge.includeSourceLink) },
             )
@@ -658,9 +777,17 @@ private fun BridgeCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (item.mediaCount > 0) {
+                            val badges = buildList {
+                                if (item.mediaCount > 0) {
+                                    add("${item.mediaCount} Blossom photo${if (item.mediaCount == 1) "" else "s"}")
+                                }
+                                if (!item.pinnedCommentEventId.isNullOrBlank()) {
+                                    add("pinned comment bridged")
+                                }
+                            }
+                            if (badges.isNotEmpty()) {
                                 Text(
-                                    text = "${item.mediaCount} Blossom photo${if (item.mediaCount == 1) "" else "s"}",
+                                    text = badges.joinToString(" · "),
                                     style = BonyType.caption.copy(color = BonyColors.Accent),
                                 )
                             }
@@ -724,7 +851,7 @@ private fun AddBridgeDialog(
     creationStepLabel: String?,
     error: String?,
     onDismiss: () -> Unit,
-    onCreate: (String, Int, BridgeInitialBackfill, Boolean) -> Unit,
+    onCreate: (String, Int, BridgeInitialBackfill, Boolean, Boolean) -> Unit,
 ) {
     var profileInput by remember { mutableStateOf("") }
     var selectedInterval by remember { mutableIntStateOf(60) }
@@ -732,6 +859,7 @@ private fun AddBridgeDialog(
     var customMinutesText by remember { mutableStateOf("45") }
     var backfill by remember { mutableStateOf(BridgeInitialBackfill.FUTURE_ONLY) }
     var includeSourceLink by remember { mutableStateOf(false) }
+    var bridgePinnedComments by remember { mutableStateOf(true) }
 
     val resolvedInterval = if (useCustomInterval) {
         customMinutesText.toIntOrNull()?.coerceAtLeast(FacebookBridgeAlarmScheduler.MIN_INTERVAL_MINUTES)
@@ -830,6 +958,23 @@ private fun AddBridgeDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(enabled = !creating) { bridgePinnedComments = !bridgePinnedComments },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = bridgePinnedComments,
+                        enabled = !creating,
+                        onCheckedChange = { bridgePinnedComments = it },
+                    )
+                    Text(
+                        text = "Bridge pinned comments by same account (e.g. links)",
+                        style = BonyType.meta.copy(color = BonyColors.Text),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
                         .clickable(enabled = !creating) { includeSourceLink = !includeSourceLink },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -878,7 +1023,7 @@ private fun AddBridgeDialog(
             TextButton(
                 enabled = !creating && profileInput.isNotBlank(),
                 onClick = {
-                    onCreate(profileInput, resolvedInterval, backfill, includeSourceLink)
+                    onCreate(profileInput, resolvedInterval, backfill, includeSourceLink, bridgePinnedComments)
                 },
             ) {
                 Text(
@@ -1012,6 +1157,230 @@ private fun DeleteBridgeDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
+                Text("CANCEL", style = BonyType.tag.copy(color = BonyColors.TextMute))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExportBridgeDialog(
+    bridge: FacebookBridgeEntity,
+    exporting: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onExport: (passphrase: String) -> Unit,
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
+
+    val minLen = FacebookBridgeBackupCrypto.MIN_PASSPHRASE_LENGTH
+    val validationError = when {
+        passphrase.isNotEmpty() && passphrase.length < minLen ->
+            "Passphrase must be at least $minLen characters."
+        confirmPassphrase.isNotEmpty() && passphrase != confirmPassphrase ->
+            "Passphrases do not match."
+        else -> null
+    }
+    val canSubmit = !exporting && passphrase.length >= minLen && passphrase == confirmPassphrase
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "export encrypted bridge",
+                style = BonyType.body.copy(color = BonyColors.Text),
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Creates an AES-256-GCM encrypted .tpost-bridge file for ${bridge.fbName} containing its Nostr private key, settings, and bridged-post history so you can move it to another phone.",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    enabled = !exporting,
+                    singleLine = true,
+                    label = { Text("Encryption passphrase (min $minLen chars)") },
+                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = confirmPassphrase,
+                    onValueChange = { confirmPassphrase = it },
+                    enabled = !exporting,
+                    singleLine = true,
+                    label = { Text("Confirm passphrase") },
+                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !exporting) { showPassphrase = !showPassphrase },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = showPassphrase,
+                        enabled = !exporting,
+                        onCheckedChange = { showPassphrase = it },
+                    )
+                    Text(
+                        text = "Show passphrase",
+                        style = BonyType.meta.copy(color = BonyColors.Text),
+                    )
+                }
+                val displayError = validationError ?: error
+                if (!displayError.isNullOrBlank()) {
+                    Text(
+                        text = displayError,
+                        style = BonyType.caption.copy(color = BonyColors.Danger),
+                    )
+                }
+                if (exporting) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = BonyColors.Accent,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Encrypting bridge backup…",
+                            style = BonyType.meta.copy(color = BonyColors.Text),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit,
+                onClick = { onExport(passphrase) },
+            ) {
+                Text(
+                    text = if (exporting) "ENCRYPTING…" else "SAVE FILE",
+                    style = BonyType.tag.copy(
+                        color = if (canSubmit) BonyColors.Accent else BonyColors.TextMute,
+                    ),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !exporting, onClick = onDismiss) {
+                Text("CANCEL", style = BonyType.tag.copy(color = BonyColors.TextMute))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ImportBridgeDialog(
+    fileName: String,
+    importing: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onImport: (passphrase: String) -> Unit,
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "import encrypted bridge",
+                style = BonyType.body.copy(color = BonyColors.Text),
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "File: $fileName",
+                    style = BonyType.caption.copy(color = BonyColors.Accent),
+                )
+                Text(
+                    text = "Enter the passphrase used when exporting this bridge. Its Nostr account key, sync settings, and bridged-post log will be restored onto this phone.",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    enabled = !importing,
+                    singleLine = true,
+                    label = { Text("Backup passphrase") },
+                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !importing) { showPassphrase = !showPassphrase },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = showPassphrase,
+                        enabled = !importing,
+                        onCheckedChange = { showPassphrase = it },
+                    )
+                    Text(
+                        text = "Show passphrase",
+                        style = BonyType.meta.copy(color = BonyColors.Text),
+                    )
+                }
+                if (!error.isNullOrBlank()) {
+                    Text(
+                        text = error,
+                        style = BonyType.caption.copy(color = BonyColors.Danger),
+                    )
+                }
+                if (importing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = BonyColors.Accent,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Decrypting & restoring bridge…",
+                            style = BonyType.meta.copy(color = BonyColors.Text),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !importing && passphrase.isNotEmpty(),
+                onClick = { onImport(passphrase) },
+            ) {
+                Text(
+                    text = if (importing) "IMPORTING…" else "IMPORT",
+                    style = BonyType.tag.copy(
+                        color = if (!importing && passphrase.isNotEmpty()) BonyColors.Accent else BonyColors.TextMute,
+                    ),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !importing, onClick = onDismiss) {
                 Text("CANCEL", style = BonyType.tag.copy(color = BonyColors.TextMute))
             }
         },

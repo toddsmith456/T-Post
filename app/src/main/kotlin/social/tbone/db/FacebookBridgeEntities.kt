@@ -51,6 +51,8 @@ data class FacebookBridgeEntity(
     val enabled: Boolean = true,
     /** Whether to append the original Facebook link to bridged notes. */
     val includeSourceLink: Boolean = false,
+    /** Whether to also bridge pinned comments authored by the same Facebook account. */
+    val bridgePinnedComments: Boolean = true,
     /** Epoch ms when the bridge was created. */
     val createdAt: Long,
     /** Epoch ms of the most recent completed sync attempt. */
@@ -99,6 +101,12 @@ data class FacebookBridgedPostEntity(
     val mediaCount: Int = 0,
     /** Epoch ms when this post was recorded. */
     val syncedAt: Long,
+    /** Permalink URL to the Facebook post (used to check for pinned author comments). */
+    val permalinkUrl: String? = null,
+    /** Stable fingerprint of the author's pinned comment once bridged, if any. */
+    val pinnedCommentFingerprint: String? = null,
+    /** Published Nostr NIP-10 reply event ID for the author's pinned comment, if bridged. */
+    val pinnedCommentEventId: String? = null,
 )
 
 @Dao
@@ -119,6 +127,9 @@ interface FacebookBridgeDao {
     @Query("SELECT * FROM fb_bridges WHERE fbUrl = :fbUrl LIMIT 1")
     suspend fun getByFbUrl(fbUrl: String): FacebookBridgeEntity?
 
+    @Query("SELECT * FROM fb_bridges WHERE nostrPubkey = :pubkey LIMIT 1")
+    suspend fun getByNostrPubkey(pubkey: String): FacebookBridgeEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(bridge: FacebookBridgeEntity): Long
 
@@ -133,6 +144,34 @@ interface FacebookBridgeDao {
 
     @Query("SELECT postFingerprint FROM fb_bridged_posts WHERE bridgeId = :bridgeId")
     suspend fun getProcessedFingerprints(bridgeId: Long): List<String>
+
+    @Query("SELECT * FROM fb_bridged_posts WHERE bridgeId = :bridgeId ORDER BY syncedAt DESC")
+    suspend fun getAllPostsForBridge(bridgeId: Long): List<FacebookBridgedPostEntity>
+
+    @Query(
+        "SELECT * FROM fb_bridged_posts " +
+            "WHERE bridgeId = :bridgeId AND nostrEventId != '' " +
+            "AND (pinnedCommentEventId IS NULL OR pinnedCommentEventId = '') " +
+            "ORDER BY syncedAt DESC LIMIT :limit",
+    )
+    suspend fun getRecentPostsWithoutPinnedComment(
+        bridgeId: Long,
+        limit: Int = 3,
+    ): List<FacebookBridgedPostEntity>
+
+    @Query(
+        "UPDATE fb_bridged_posts " +
+            "SET pinnedCommentFingerprint = :fingerprint, pinnedCommentEventId = :eventId " +
+            "WHERE id = :postRowId",
+    )
+    suspend fun markPinnedCommentBridged(
+        postRowId: Long,
+        fingerprint: String,
+        eventId: String,
+    )
+
+    @Query("UPDATE fb_bridged_posts SET permalinkUrl = :permalinkUrl WHERE id = :postRowId")
+    suspend fun updatePostPermalink(postRowId: Long, permalinkUrl: String)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPost(post: FacebookBridgedPostEntity): Long

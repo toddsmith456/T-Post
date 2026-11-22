@@ -78,6 +78,15 @@ class LocalKeySigner(
         Nip44.decrypt(ciphertext, privkey, senderPubkey.hexToBytes())
     }.getOrNull()
 
+    /**
+     * Decrypts and returns the raw 32-byte secp256k1 private key for immediate
+     * re-encryption into a user-initiated encrypted bridge backup file.
+     *
+     * Callers MUST zero the returned array in a `finally` block as soon as
+     * re-encryption completes and MUST NEVER log or persist it in plaintext.
+     */
+    internal fun exportRawPrivkey(): ByteArray = decryptPrivkey()
+
     // ── Key management ────────────────────────────────────────────────────────
 
     private fun decryptPrivkey(): ByteArray {
@@ -175,6 +184,31 @@ class LocalKeySigner(
 
             val encrypted = encryptPrivkey(privkey)
             return LocalKeySigner(pubkey, encrypted) to encrypted
+        }
+
+        /**
+         * Imports an existing raw 32-byte secp256k1 private key (e.g. from an
+         * encrypted bridge backup), derives its x-only public key, encrypts it
+         * with this device's Android Keystore, and returns the [LocalKeySigner]
+         * + encrypted blob to persist in DataStore.
+         */
+        fun fromRawPrivkey(rawPrivkey: ByteArray): Pair<LocalKeySigner, ByteArray> {
+            require(rawPrivkey.size == 32) { "Private key must be exactly 32 bytes" }
+            if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+            val params = SECNamedCurves.getByName("secp256k1")
+            val privkeyInt = BigInteger(1, rawPrivkey)
+            require(privkeyInt > BigInteger.ZERO && privkeyInt < params.n) {
+                "Invalid secp256k1 private key"
+            }
+            val normalized = privkeyInt.toBytes32()
+            return try {
+                val pubkeyPoint = params.g.multiply(privkeyInt).normalize()
+                val pubkey = pubkeyPoint.affineXCoord.encoded.toHex()
+                val encrypted = encryptPrivkey(normalized)
+                LocalKeySigner(pubkey, encrypted) to encrypted
+            } finally {
+                normalized.fill(0)
+            }
         }
 
         private fun BigInteger.toBytes32(): ByteArray {

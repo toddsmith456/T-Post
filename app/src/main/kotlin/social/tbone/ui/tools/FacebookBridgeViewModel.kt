@@ -3,10 +3,12 @@ package social.tbone.ui.tools
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import social.tbone.bridge.BridgeCreationStep
 import social.tbone.bridge.BridgeInitialBackfill
 import social.tbone.bridge.FacebookBridgeManager
@@ -29,6 +32,10 @@ data class FacebookBridgeUiState(
     val creationStep: BridgeCreationStep? = null,
     val syncingBridgeIds: Set<Long> = emptySet(),
     val refreshingBridgeIds: Set<Long> = emptySet(),
+    val exporting: Boolean = false,
+    val importing: Boolean = false,
+    val pendingImportFileName: String? = null,
+    val backupDialogError: String? = null,
     val canScheduleExactAlarms: Boolean = true,
     val message: String? = null,
     val error: String? = null,
@@ -43,6 +50,10 @@ class FacebookBridgeViewModel @Inject constructor(
     private val localState = MutableStateFlow(
         FacebookBridgeUiState(canScheduleExactAlarms = manager.canScheduleExactAlarms()),
     )
+
+    @Volatile private var pendingExportBytes: ByteArray? = null
+    @Volatile private var pendingExportBridgeName: String? = null
+    @Volatile private var pendingImportBytes: ByteArray? = null
 
     val uiState: StateFlow<FacebookBridgeUiState> = combine(
         manager.observeBridges(),
@@ -67,6 +78,7 @@ class FacebookBridgeViewModel @Inject constructor(
         syncIntervalMinutes: Int,
         initialBackfill: BridgeInitialBackfill,
         includeSourceLink: Boolean,
+        bridgePinnedComments: Boolean,
         onCreated: () -> Unit,
     ) {
         if (localState.value.creating) return
@@ -85,6 +97,7 @@ class FacebookBridgeViewModel @Inject constructor(
                     syncIntervalMinutes = syncIntervalMinutes,
                     initialBackfill = initialBackfill,
                     includeSourceLink = includeSourceLink,
+                    bridgePinnedComments = bridgePinnedComments,
                     onStep = { step ->
                         localState.update { it.copy(creationStep = step) }
                     },
@@ -124,10 +137,14 @@ class FacebookBridgeViewModel @Inject constructor(
                 state.copy(
                     syncingBridgeIds = state.syncingBridgeIds - bridgeId,
                     message = if (result.error == null) {
-                        if (result.postsPublished > 0) {
-                            "Published ${result.postsPublished} new post${if (result.postsPublished == 1) "" else "s"} to Nostr"
-                        } else {
-                            "Checked Facebook — no new posts"
+                        when {
+                            result.postsPublished > 0 && result.pinnedCommentsPublished > 0 ->
+                                "Published ${result.postsPublished} post${if (result.postsPublished == 1) "" else "s"} + ${result.pinnedCommentsPublished} pinned comment${if (result.pinnedCommentsPublished == 1) "" else "s"}"
+                            result.postsPublished > 0 ->
+                                "Published ${result.postsPublished} new post${if (result.postsPublished == 1) "" else "s"} to Nostr"
+                            result.pinnedCommentsPublished > 0 ->
+                                "Published ${result.pinnedCommentsPublished} pinned comment${if (result.pinnedCommentsPublished == 1) "" else "s"} to Nostr"
+                            else -> "Checked Facebook — no new posts"
                         }
                     } else null,
                     error = result.error,
@@ -189,6 +206,169 @@ class FacebookBridgeViewModel @Inject constructor(
         }
     }
 
+    fun setBridgePinnedComments(bridgeId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            manager.setBridgePinnedComments(bridgeId, enabled)
+            localState.update {
+                it.copy(
+                    message = if (enabled) {
+                        "Pinned author comments will be bridged"
+                    } else {
+                        "Pinned author comments paused"
+                    },
+                )
+            }
+        }
+    }
+
+    fun prepareExport(
+        bridgeId: Long,
+        bridgeName: String,
+        passphrase: String,
+        onReadyToSave: (suggestedFileName: String) -> Unit,
+    ) {
+        if (localState.value.exporting) return
+        localState.update { it.copy(exporting = true, backupDialogError = null, error = null) }
+        viewModelScope.launch {
+            runCatching {
+                manager.exportBridge(bridgeId, passphrase)
+            }.onSuccess { (fileName, encryptedBytes) ->
+                clearPendingExport()
+                pendingExportBytes = encryptedBytes
+                pendingExportBridgeName = bridgeName
+                localState.update { it.copy(exporting = false, backupDialogError = null) }
+                onReadyToSave(fileName)
+            }.onFailure { e ->
+                localState.update {
+                    it.copy(
+                        exporting = false,
+                        backupDialogError = e.message ?: "Could not encrypt bridge backup",
+                    )
+                }
+            }
+        }
+    }
+
+    fun writePendingExportToUri(uri: Uri?) {
+        val bytes = pendingExportBytes
+        val name = pendingExportBridgeName
+        if (uri == null || bytes == null) {
+            clearPendingExport()
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    } ?: error("Could not open destination file for writing.")
+                }
+            }
+            clearPendingExport()
+            result.onSuccess {
+                localState.update {
+                    it.copy(
+                        message = "Exported encrypted bridge backup${if (!name.isNullOrBlank()) " for $name" else ""}",
+                        error = null,
+                    )
+                }
+            }.onFailure { e ->
+                localState.update {
+                    it.copy(error = e.message ?: "Failed saving encrypted backup file")
+                }
+            }
+        }
+    }
+
+    fun clearPendingExport() {
+        pendingExportBytes?.fill(0)
+        pendingExportBytes = null
+        pendingExportBridgeName = null
+    }
+
+    fun loadBackupFileForImport(uri: Uri) {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                        val data = input.readBytes()
+                        require(data.isNotEmpty()) { "Selected file is empty." }
+                        require(data.size <= MAX_BACKUP_FILE_BYTES) {
+                            "Selected file is too large to be a T-Post bridge backup."
+                        }
+                        data
+                    } ?: error("Could not read selected file.")
+                    val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "bridge backup"
+                    displayName to bytes
+                }
+            }
+            loaded.onSuccess { (displayName, bytes) ->
+                clearPendingImport()
+                pendingImportBytes = bytes
+                localState.update {
+                    it.copy(
+                        pendingImportFileName = displayName,
+                        backupDialogError = null,
+                        error = null,
+                    )
+                }
+            }.onFailure { e ->
+                localState.update {
+                    it.copy(error = e.message ?: "Could not open backup file")
+                }
+            }
+        }
+    }
+
+    fun importPendingBackup(passphrase: String) {
+        val bytes = pendingImportBytes ?: run {
+            localState.update { it.copy(backupDialogError = "No backup file selected.") }
+            return
+        }
+        if (localState.value.importing) return
+        localState.update { it.copy(importing = true, backupDialogError = null, error = null) }
+        viewModelScope.launch {
+            runCatching {
+                manager.importBridge(bytes, passphrase)
+            }.onSuccess { imported ->
+                clearPendingImport()
+                localState.update {
+                    it.copy(
+                        importing = false,
+                        pendingImportFileName = null,
+                        backupDialogError = null,
+                        message = "Imported bridge & Nostr account for ${imported.fbName}",
+                    )
+                }
+            }.onFailure { e ->
+                localState.update {
+                    it.copy(
+                        importing = false,
+                        backupDialogError = e.message ?: "Could not import bridge backup",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearPendingImport() {
+        pendingImportBytes?.fill(0)
+        pendingImportBytes = null
+        localState.update { it.copy(pendingImportFileName = null, backupDialogError = null) }
+    }
+
+    fun clearBackupDialogError() {
+        localState.update { it.copy(backupDialogError = null) }
+    }
+
+    override fun onCleared() {
+        clearPendingExport()
+        pendingImportBytes?.fill(0)
+        pendingImportBytes = null
+        super.onCleared()
+    }
+
     fun deleteBridge(bridgeId: Long, deleteNostrAccount: Boolean) {
         viewModelScope.launch {
             manager.deleteBridge(bridgeId, deleteNostrAccount)
@@ -216,6 +396,8 @@ class FacebookBridgeViewModel @Inject constructor(
     }
 
     companion object {
+        private const val MAX_BACKUP_FILE_BYTES = 10 * 1024 * 1024
+
         fun formatInterval(minutes: Int): String = when {
             minutes < 60 -> "$minutes min"
             minutes % 1440 == 0 -> {

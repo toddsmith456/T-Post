@@ -5,11 +5,15 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.net.URI
+import java.net.URLDecoder
 import java.security.MessageDigest
 
 /**
@@ -54,6 +58,11 @@ object FacebookHtmlParser {
 
     private val ATTR_REGEX = Regex(
         """([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    )
+
+    private val INLINE_URL_REGEX = Regex(
+        """https?://[^\s<>"'\u0000-\u001F]+""",
+        RegexOption.IGNORE_CASE,
     )
 
     /**
@@ -156,6 +165,7 @@ object FacebookHtmlParser {
         var bannerUrl: String? = null
 
         val postsByFingerprint = LinkedHashMap<String, FacebookPostData>()
+        val storyNodes = mutableListOf<JsonObject>()
 
         for (match in SCRIPT_JSON_REGEX.findAll(html)) {
             val rawJson = match.groupValues[1].trim()
@@ -192,16 +202,13 @@ object FacebookHtmlParser {
                     if (!candidate.isNullOrEmpty()) bio = candidate
                 }
 
-                // 3. Timeline feed units (SSR Story nodes)
+                // 3. Collect timeline feed units so we can parse them once pageId/name are resolved.
                 val feedUnits = obj["timeline_list_feed_units"] as? JsonObject
                 val edges = feedUnits?.get("edges") as? JsonArray
                 if (edges != null) {
                     for (edgeElem in edges) {
                         val node = (edgeElem as? JsonObject)?.get("node") as? JsonObject ?: continue
-                        val parsed = extractStoryNode(node, pageId ?: canonicalUrl, canonicalUrl)
-                        if (parsed != null && parsed.hasPublishableContent) {
-                            postsByFingerprint.putIfAbsent(parsed.fingerprint, parsed)
-                        }
+                        storyNodes += node
                     }
                 }
             }
@@ -216,6 +223,19 @@ object FacebookHtmlParser {
         val resolvedName = name?.trim()?.takeIf { it.isNotEmpty() && !isLoginWallTitle(it) }
             ?: return null
 
+        for (node in storyNodes) {
+            val parsed = extractStoryNode(
+                node = node,
+                scope = pageId ?: canonicalUrl,
+                canonicalUrl = canonicalUrl,
+                pageId = pageId,
+                pageName = resolvedName,
+            )
+            if (parsed != null && parsed.hasPublishableContent) {
+                postsByFingerprint.putIfAbsent(parsed.fingerprint, parsed)
+            }
+        }
+
         return FacebookProfileData(
             canonicalUrl = canonicalUrl,
             pageId = pageId,
@@ -228,9 +248,38 @@ object FacebookHtmlParser {
     }
 
     /**
+     * Parses a fetched Facebook post permalink page (`https://www.facebook.com/.../posts/...`)
+     * to find a pinned (or top) top-level comment authored by the same Facebook account.
+     */
+    fun parsePostPermalinkForPinnedComment(
+        html: String,
+        pageId: String?,
+        pageName: String,
+        canonicalUrl: String,
+    ): FacebookPinnedCommentData? {
+        val candidates = mutableListOf<FacebookPinnedCommentData>()
+        for (match in SCRIPT_JSON_REGEX.findAll(html)) {
+            val rawJson = match.groupValues[1].trim()
+            if (rawJson.isEmpty()) continue
+            if (!rawJson.contains("author", ignoreCase = true)) continue
+            val root = runCatching { lenientJson.parseToJsonElement(rawJson) }.getOrNull() ?: continue
+            collectSameAuthorComments(
+                element = root,
+                pageId = pageId,
+                pageName = pageName,
+                canonicalUrl = canonicalUrl,
+                scope = pageId ?: canonicalUrl,
+                out = candidates,
+            )
+        }
+        return selectBestPinnedAuthorComment(candidates)
+    }
+
+    /**
      * Merges a primary [FacebookProfileData] (typically from PagePluginV2) with
      * an enrichment/fallback snapshot (typically from desktop SSR HTML), keeping
-     * the richest profile fields and deduplicated union of posts.
+     * the richest profile fields, enriching matched posts with permalinks and
+     * pinned author comments, and producing a deduplicated union of posts.
      */
     fun merge(primary: FacebookProfileData, secondary: FacebookProfileData?): FacebookProfileData {
         if (secondary == null) return primary
@@ -240,14 +289,27 @@ object FacebookHtmlParser {
         for (p in primary.posts) {
             mergedPosts[p.fingerprint] = p
         }
-        // Only add secondary posts that don't duplicate an existing post by timestamp+text.
+        // Enrich matching posts with desktop postId / permalinkUrl / pinnedComment,
+        // or append genuinely distinct posts.
         for (sp in secondary.posts) {
-            val alreadyPresent = mergedPosts.values.any { existing ->
+            val matchedKey = mergedPosts.entries.firstOrNull { (_, existing) ->
                 existing.fingerprint == sp.fingerprint ||
-                    (existing.createdAtSec == sp.createdAtSec &&
-                        normalizeForKey(existing.text).take(60) == normalizeForKey(sp.text).take(60))
-            }
-            if (!alreadyPresent) {
+                    postsRepresentSameStory(existing, sp)
+            }?.key
+
+            if (matchedKey != null) {
+                val existing = mergedPosts[matchedKey]!!
+                val betterPermalink = when {
+                    isPostPermalink(existing.permalinkUrl, primary.canonicalUrl) -> existing.permalinkUrl
+                    isPostPermalink(sp.permalinkUrl, primary.canonicalUrl) -> sp.permalinkUrl
+                    else -> existing.permalinkUrl ?: sp.permalinkUrl
+                }
+                mergedPosts[matchedKey] = existing.copy(
+                    postId = existing.postId ?: sp.postId,
+                    permalinkUrl = betterPermalink,
+                    pinnedComment = existing.pinnedComment ?: sp.pinnedComment,
+                )
+            } else {
                 mergedPosts[sp.fingerprint] = sp
             }
         }
@@ -295,12 +357,126 @@ object FacebookHtmlParser {
         return digest.joinToString("") { "%02x".format(it) }.take(32)
     }
 
+    /**
+     * Computes a deterministic comment fingerprint stable across repeated fetches.
+     */
+    fun computeCommentFingerprint(
+        scope: String,
+        commentId: String?,
+        text: String,
+        urls: List<String>,
+    ): String {
+        val normalizedScope = scope.trim().lowercase()
+        val raw = if (!commentId.isNullOrBlank()) {
+            "$normalizedScope|cid:${commentId.trim()}"
+        } else {
+            val textKey = normalizeForKey(text).take(160)
+            val urlKey = urls.joinToString("|") { it.trim().lowercase() }.take(200)
+            "$normalizedScope|cx:$textKey|cu:$urlKey"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(32)
+    }
+
+    /**
+     * Returns true when [url] points to a specific Facebook post (rather than
+     * the profile root page).
+     */
+    fun isPostPermalink(url: String?, canonicalProfileUrl: String): Boolean {
+        if (url.isNullOrBlank()) return false
+        val cleaned = url.trim().trimEnd('/')
+        val root = canonicalProfileUrl.trim().trimEnd('/')
+        if (cleaned.equals(root, ignoreCase = true)) return false
+        return cleaned.contains("/posts/", ignoreCase = true) ||
+            cleaned.contains("/photos/", ignoreCase = true) ||
+            cleaned.contains("/videos/", ignoreCase = true) ||
+            cleaned.contains("/permalink/", ignoreCase = true) ||
+            cleaned.contains("story_fbid=", ignoreCase = true) ||
+            cleaned.contains("pfbid", ignoreCase = true)
+    }
+
+    /**
+     * Unwraps Facebook's outbound link shim (`https://l.facebook.com/l.php?u=...`)
+     * and strips Facebook's `fbclid` tracking query parameter when present.
+     */
+    fun unwrapFacebookRedirectUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+        var result = trimmed
+        runCatching {
+            val uri = URI(trimmed)
+            val host = uri.host?.lowercase().orEmpty()
+            if ((host == "l.facebook.com" || host == "lm.facebook.com") &&
+                uri.path.orEmpty().startsWith("/l.php")
+            ) {
+                val query = uri.rawQuery.orEmpty()
+                val uParam = query.split('&')
+                    .mapNotNull { part ->
+                        val eq = part.indexOf('=')
+                        if (eq > 0 && part.substring(0, eq) == "u") {
+                            URLDecoder.decode(part.substring(eq + 1), "UTF-8")
+                        } else {
+                            null
+                        }
+                    }
+                    .firstOrNull()
+                if (!uParam.isNullOrBlank() &&
+                    (uParam.startsWith("http://", ignoreCase = true) ||
+                        uParam.startsWith("https://", ignoreCase = true))
+                ) {
+                    result = uParam
+                }
+            }
+        }
+        return stripFbclidParam(result)
+    }
+
     // ── Internal helpers ─────────────────────────────────────────────────────
+
+    private fun stripFbclidParam(url: String): String = runCatching {
+        val uri = URI(url)
+        val rawQuery = uri.rawQuery ?: return@runCatching url
+        val kept = rawQuery.split('&').filter { part ->
+            val key = part.substringBefore('=').lowercase()
+            key != "fbclid" && key != "__tn__" && key != "__cft__[0]"
+        }
+        if (kept.size == rawQuery.split('&').size) return@runCatching url
+        val rebuiltQuery = kept.takeIf { it.isNotEmpty() }?.joinToString("&")
+        val base = url.substringBefore('?')
+        val fragment = url.substringAfter('#', missingDelimiterValue = "").takeIf { it.isNotEmpty() }
+        buildString {
+            append(base)
+            if (rebuiltQuery != null) {
+                append('?')
+                append(rebuiltQuery)
+            }
+            if (fragment != null) {
+                append('#')
+                append(fragment)
+            }
+        }
+    }.getOrDefault(url)
+
+    private fun postsRepresentSameStory(a: FacebookPostData, b: FacebookPostData): Boolean {
+        val textA = normalizeForKey(a.text).take(60)
+        val textB = normalizeForKey(b.text).take(60)
+        if (a.createdAtSec == b.createdAtSec && textA == textB) return true
+        // Allow small timestamp skew (<= 120s) when both carry matching non-trivial captions.
+        val timeDiff = kotlin.math.abs(a.createdAtSec - b.createdAtSec)
+        if (timeDiff <= 120L && textA.length >= 24 && textA == textB) return true
+        return false
+    }
 
     private fun extractStoryNode(
         node: JsonObject,
         scope: String,
         canonicalUrl: String,
+        pageId: String?,
+        pageName: String,
     ): FacebookPostData? {
         val postId = node.str("post_id")?.takeIf { it.isNotBlank() }
         var creationTime: Long? = node.long("creation_time")
@@ -323,13 +499,27 @@ object FacebookHtmlParser {
                 if (!msgText.isNullOrEmpty()) message = msgText
             }
             // Prefer high-res viewer_image / photo_image over small thumbnails.
-            val attachments = d["attachments"] as? JsonArray
-            if (attachments != null) {
-                for (att in attachments) {
-                    collectAttachmentImages(att, images)
+            // Skip comment attachments when collecting post-level images.
+            if (d.str("__typename") != "Comment") {
+                val attachments = d["attachments"] as? JsonArray
+                if (attachments != null) {
+                    for (att in attachments) {
+                        collectAttachmentImages(att, images)
+                    }
                 }
             }
         }
+
+        val sameAuthorComments = mutableListOf<FacebookPinnedCommentData>()
+        collectSameAuthorComments(
+            element = node,
+            pageId = pageId,
+            pageName = pageName,
+            canonicalUrl = canonicalUrl,
+            scope = scope,
+            out = sameAuthorComments,
+        )
+        val pinnedComment = selectBestPinnedAuthorComment(sameAuthorComments)
 
         val ctime = creationTime ?: return null
         val text = message.orEmpty()
@@ -347,7 +537,252 @@ object FacebookHtmlParser {
             text = text,
             permalinkUrl = permalink ?: canonicalUrl,
             imageUrls = images.toList(),
+            pinnedComment = pinnedComment,
         )
+    }
+
+    private fun collectSameAuthorComments(
+        element: JsonElement,
+        pageId: String?,
+        pageName: String,
+        canonicalUrl: String,
+        scope: String,
+        out: MutableList<FacebookPinnedCommentData>,
+    ) {
+        val seenKeys = HashSet<String>()
+
+        fun maybeAddComment(commentObj: JsonObject, forcedPinned: Boolean, fromInterestingTop: Boolean) {
+            // Only consider top-level comments (depth == 0 or omitted), never nested replies to others.
+            val depth = (commentObj["depth"] as? JsonPrimitive)?.intOrNull ?: 0
+            if (depth != 0) return
+
+            val authorObj = commentObj["author"] as? JsonObject ?: return
+            if (!isSameFacebookAuthor(commentObj, authorObj, pageId, pageName, canonicalUrl)) {
+                return
+            }
+
+            val rawText = (commentObj["preferred_body"] as? JsonObject)?.str("text")
+                ?: (commentObj["body"] as? JsonObject)?.str("text")
+                ?: ""
+            val cleanedText = unwrapUrlsInText(rawText.trim())
+
+            val extractedUrls = LinkedHashSet<String>()
+            extractUrlsFromComment(commentObj, cleanedText, extractedUrls)
+
+            val commentImages = LinkedHashSet<String>()
+            val attachments = commentObj["attachments"] as? JsonArray
+            if (attachments != null) {
+                for (att in attachments) {
+                    collectAttachmentImages(att, commentImages)
+                }
+            }
+
+            val isPinned = forcedPinned || isPinnedCommentObject(commentObj)
+            val commentId = commentObj.str("legacy_fbid") ?: commentObj.str("id")
+            val createdAt = commentObj.long("created_time") ?: 0L
+            val fp = computeCommentFingerprint(
+                scope = scope,
+                commentId = commentId,
+                text = cleanedText,
+                urls = extractedUrls.toList(),
+            )
+            val candidate = FacebookPinnedCommentData(
+                fingerprint = fp,
+                commentId = commentId,
+                authorName = authorObj.str("name").orEmpty(),
+                authorId = authorObj.str("id"),
+                createdAtSec = createdAt,
+                text = cleanedText,
+                extractedUrls = extractedUrls.toList(),
+                imageUrls = commentImages.toList(),
+                isExplicitlyPinned = isPinned,
+            )
+            if (!candidate.hasPublishableContent) return
+
+            // Record if explicitly pinned OR surfaced as top/interesting comment by the post author
+            // OR carries an outbound link / photo.
+            val eligible = isPinned || fromInterestingTop ||
+                candidate.extractedUrls.isNotEmpty() || candidate.imageUrls.isNotEmpty()
+            if (!eligible) return
+
+            val dedupKey = commentId ?: fp
+            if (seenKeys.add(dedupKey)) {
+                out += candidate
+            } else if (isPinned) {
+                // Upgrade an earlier non-pinned entry to explicitly pinned if the pinned wrapper visits it.
+                val idx = out.indexOfFirst { (it.commentId ?: it.fingerprint) == dedupKey }
+                if (idx >= 0 && !out[idx].isExplicitlyPinned) {
+                    out[idx] = out[idx].copy(isExplicitlyPinned = true)
+                }
+            }
+        }
+
+        walkJsonObjects(element) { obj ->
+            // Explicit pinned_comment wrapper when present.
+            val pinnedObj = obj["pinned_comment"] as? JsonObject
+            if (pinnedObj != null) {
+                val inner = (pinnedObj["comment"] as? JsonObject) ?: pinnedObj
+                maybeAddComment(inner, forcedPinned = true, fromInterestingTop = true)
+            }
+
+            // Comet's interesting_top_level_comments surfaces pinned / highlighted comments first.
+            val interesting = obj["interesting_top_level_comments"] as? JsonArray
+            if (interesting != null) {
+                for (item in interesting) {
+                    val c = (item as? JsonObject)?.get("comment") as? JsonObject ?: continue
+                    maybeAddComment(c, forcedPinned = false, fromInterestingTop = true)
+                }
+            }
+
+            // General Comment nodes on post permalink pages (display_comments / comments.edges).
+            val isCommentNode = obj.str("__typename") == "Comment" ||
+                (obj.containsKey("author") && (obj.containsKey("body") || obj.containsKey("preferred_body")))
+            if (isCommentNode) {
+                maybeAddComment(obj, forcedPinned = false, fromInterestingTop = false)
+            }
+        }
+    }
+
+    private fun selectBestPinnedAuthorComment(
+        candidates: List<FacebookPinnedCommentData>,
+    ): FacebookPinnedCommentData? {
+        if (candidates.isEmpty()) return null
+        // 1. Explicitly pinned comment by the same account always wins.
+        candidates.firstOrNull { it.isExplicitlyPinned }?.let { return it }
+        // 2. Otherwise prefer a top-level comment by the same account containing a link.
+        candidates.firstOrNull { it.extractedUrls.isNotEmpty() }?.let { return it }
+        // 3. Otherwise the first top-level same-author comment surfaced by Facebook.
+        return candidates.first()
+    }
+
+    private fun isSameFacebookAuthor(
+        commentObj: JsonObject,
+        authorObj: JsonObject,
+        pageId: String?,
+        pageName: String,
+        canonicalUrl: String,
+    ): Boolean {
+        val authorId = authorObj.str("id")?.trim()
+        if (!pageId.isNullOrBlank() && !authorId.isNullOrBlank() && authorId == pageId.trim()) {
+            return true
+        }
+
+        val authorUrl = authorObj.str("url")?.trim()
+        if (!authorUrl.isNullOrBlank()) {
+            val normalizedAuthorUrl = FacebookUrlNormalizer.normalize(authorUrl)
+            if (normalizedAuthorUrl != null && normalizedAuthorUrl.equals(canonicalUrl, ignoreCase = true)) {
+                return true
+            }
+        }
+
+        // Check explicit "Author" badge rendered by Facebook Comet on author comments.
+        val hasAuthorBadge = hasAuthorIdentityBadge(commentObj)
+        val authorName = authorObj.str("name")?.trim().orEmpty()
+        if (hasAuthorBadge && (pageName.isBlank() || authorName.equals(pageName.trim(), ignoreCase = true))) {
+            return true
+        }
+
+        val authorType = authorObj.str("__typename")
+        if (pageName.isNotBlank() &&
+            authorName.equals(pageName.trim(), ignoreCase = true) &&
+            (authorType.equals("Page", ignoreCase = true) || authorType == null)
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    private fun isPinnedCommentObject(commentObj: JsonObject): Boolean {
+        if ((commentObj["is_pinned"] as? JsonPrimitive)?.booleanOrNull == true) return true
+        if ((commentObj["is_author_pinned"] as? JsonPrimitive)?.booleanOrNull == true) return true
+        val upperBadge = commentObj["comment_upper_badge_renderer"]
+        if (upperBadge != null && upperBadge is JsonObject) {
+            val raw = upperBadge.toString().lowercase()
+            if (raw.contains("pin")) return true
+        }
+        return false
+    }
+
+    private fun hasAuthorIdentityBadge(commentObj: JsonObject): Boolean {
+        val badgeObj = commentObj["comet_comment_author_name_and_badges_renderer"] as? JsonObject
+            ?: return false
+        var found = false
+        walkJsonObjects(badgeObj) { obj ->
+            if (found) return@walkJsonObjects
+            if ((obj["is_author"] as? JsonPrimitive)?.booleanOrNull == true) {
+                found = true
+                return@walkJsonObjects
+            }
+            val typeName = obj.str("__typename").orEmpty().lowercase()
+            if (typeName.contains("authorbadge") || typeName.contains("author_badge")) {
+                found = true
+                return@walkJsonObjects
+            }
+            val label = (obj.str("text") ?: obj.str("label") ?: obj.str("badge_text")).orEmpty().trim()
+            if (label.equals("author", ignoreCase = true) || label.equals("creator", ignoreCase = true)) {
+                found = true
+            }
+        }
+        return found
+    }
+
+    private fun extractUrlsFromComment(
+        commentObj: JsonObject,
+        cleanedText: String,
+        out: LinkedHashSet<String>,
+    ) {
+        // 1. Inline URLs in comment body text.
+        for (m in INLINE_URL_REGEX.findAll(cleanedText)) {
+            val cleaned = unwrapFacebookRedirectUrl(m.value.trimEnd('.', ',', ';', ')', ']', '!'))
+            if (isExternalOrLinkUrl(cleaned)) out += cleaned
+        }
+
+        // 2. Entity URLs inside body.ranges / preferred_body.ranges (Facebook often
+        //    stores the full target URL in entity.external_url or entity.url).
+        for (bodyKey in listOf("preferred_body", "body")) {
+            val bodyObj = commentObj[bodyKey] as? JsonObject ?: continue
+            val ranges = bodyObj["ranges"] as? JsonArray ?: continue
+            for (r in ranges) {
+                val entity = (r as? JsonObject)?.get("entity") as? JsonObject ?: continue
+                val candidate = entity.str("external_url") ?: entity.str("url") ?: continue
+                val cleaned = unwrapFacebookRedirectUrl(candidate)
+                if (isExternalOrLinkUrl(cleaned)) out += cleaned
+            }
+        }
+
+        // 3. Link-preview attachments (e.g. a card attachment on a comment).
+        val attachments = commentObj["attachments"] as? JsonArray ?: return
+        walkJsonObjects(attachments) { obj ->
+            val candidate = obj.str("external_url")
+                ?: (obj["web_link"] as? JsonObject)?.str("url")
+                ?: (obj["target"] as? JsonObject)?.str("external_url")
+                ?: obj.str("url")
+            if (!candidate.isNullOrBlank()) {
+                val cleaned = unwrapFacebookRedirectUrl(candidate)
+                if (isExternalOrLinkUrl(cleaned)) out += cleaned
+            }
+        }
+    }
+
+    private fun unwrapUrlsInText(text: String): String {
+        if (!text.contains("facebook.com/l.php", ignoreCase = true) && !text.contains("fbclid=", ignoreCase = true)) {
+            return text
+        }
+        return INLINE_URL_REGEX.replace(text) { m ->
+            unwrapFacebookRedirectUrl(m.value)
+        }
+    }
+
+    private fun isExternalOrLinkUrl(url: String): Boolean {
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        val lower = url.lowercase()
+        // Exclude Facebook CDN image assets and profile links to the page itself.
+        if (lower.contains("fbcdn.net") || lower.contains("fbsbx.com")) return false
+        if (lower.contains("facebook.com/hashtag/")) return false
+        return true
     }
 
     private fun collectAttachmentImages(element: JsonElement, out: LinkedHashSet<String>) {

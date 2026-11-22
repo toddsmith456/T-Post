@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FacebookBridgeEntity::class,
         FacebookBridgedPostEntity::class,
     ],
-    version = 19,
+    version = 20,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -321,6 +321,27 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_fb_bridged_posts_bridgeId_syncedAt` " +
                         "ON `fb_bridged_posts` (`bridgeId`, `syncedAt`)"
+                )
+            }
+        }
+
+        /**
+         * v20 — Pinned author-comment bridging toggle and per-post permalink /
+         * pinned-comment deduplication columns.
+         */
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE fb_bridges ADD COLUMN bridgePinnedComments INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE fb_bridged_posts ADD COLUMN permalinkUrl TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE fb_bridged_posts ADD COLUMN pinnedCommentFingerprint TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE fb_bridged_posts ADD COLUMN pinnedCommentEventId TEXT"
                 )
             }
         }

@@ -264,6 +264,8 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 dependencies {
+    implementation(project(":shared-core"))
+
     // AndroidX Core
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

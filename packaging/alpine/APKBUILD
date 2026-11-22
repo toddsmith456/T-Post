@@ -1,0 +1,32 @@
+# Contributor: T-Post Contributors
+# Maintainer: T-Post Contributors <maintainers@tpost.social>
+pkgname=tpost-alpine
+pkgver=0.7.0
+pkgrel=0
+pkgdesc="Privacy-first Nostr media, Social Bridges & Scheduled Notes toolbox for Alpine Linux (pure-musl JVM)"
+url="https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post"
+arch="x86_64 aarch64"
+license="GPL-3.0-or-later"
+depends="openjdk21-jre-headless ca-certificates"
+makedepends="openjdk21 bash"
+subpackages="$pkgname-openrc"
+source="$pkgname-$pkgver.tar.gz::https://relay.ngit.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/T-Post/archive/v$pkgver.tar.gz"
+builddir="$srcdir/T-Post"
+
+build() {
+	export JAVA_HOME="/usr/lib/jvm/java-21-openjdk"
+	./gradlew :alpineApp:fatJar --no-daemon --no-configuration-cache
+}
+
+check() {
+	export JAVA_HOME="/usr/lib/jvm/java-21-openjdk"
+	./gradlew :shared-core:jvmTest :alpineApp:test --no-daemon --no-configuration-cache
+}
+
+package() {
+	install -Dm644 alpineApp/build/libs/tpost-alpine-"$pkgver"-all.jar "$pkgdir"/usr/share/tpost/tpost-alpine.jar
+	install -Dm755 packaging/bin/tpost-alpine.sh "$pkgdir"/usr/bin/tpost-alpine
+	install -Dm755 packaging/openrc/tpostd.initd "$pkgdir"/etc/init.d/tpostd
+	install -Dm644 packaging/openrc/tpostd.confd "$pkgdir"/etc/conf.d/tpostd
+	install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/"$pkgname"/LICENSE
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=T-Post Nostr Social Bridges, Blossom & Scheduled Notes Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tpost-alpine --daemon --host 127.0.0.1 --port 8742
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

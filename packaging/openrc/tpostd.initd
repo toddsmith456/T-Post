@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+name="tpostd"
+description="T-Post Nostr Social Bridges, Blossom & Scheduled Notes Daemon"
+command="/usr/bin/tpost-alpine"
+command_args="--daemon --host ${TPOST_HOST:-127.0.0.1} --port ${TPOST_PORT:-8742}"
+command_user="${TPOST_USER:-nobody:nobody}"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/tpostd.log"
+error_log="/var/log/tpostd.log"
+
+depend() {
+    need net
+    after firewall tor
+}
+
+start_pre() {
+    checkpath --file --owner "${command_user}" --mode 0640 "${output_log}"
+}

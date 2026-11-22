@@ -1,0 +1,57 @@
+# nFPM declarative package definition for Alpine Linux (.apk)
+# 100% pure-musl JVM package — ZERO glibc or Skiko native libraries!
+# Runs natively on Alpine Linux 3.19–3.24 and postmarketOS (x86_64 & aarch64).
+#
+# Environment variables expected (set by scripts/package-linux.sh):
+#   TPOST_VERSION     - semver from version.properties (e.g. 0.6.1)
+#   TPOST_ARCH        - amd64 (mapped to x86_64 by nFPM) | arm64 (mapped to aarch64)
+#   TPOST_ALPINE_JAR  - path to alpineApp/build/libs/tpost-alpine-<ver>-all.jar
+
+name: "tpost-alpine"
+arch: "${TPOST_ARCH}"
+platform: "linux"
+version: "${TPOST_VERSION}"
+release: "0"
+maintainer: "T-Post Contributors <maintainers@tpost.social>"
+description: "Privacy-first Nostr client, Social Bridges & Blossom daemon for Alpine Linux (pure-musl JVM)"
+vendor: "T-Post Contributors"
+homepage: "https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post"
+license: "GPL-3.0-or-later"
+
+overrides:
+  apk:
+    depends:
+      - openjdk21-jre-headless
+      - ca-certificates
+
+contents:
+  - src: "${TPOST_ALPINE_JAR}"
+    dst: /usr/share/tpost/tpost-alpine.jar
+    file_info:
+      mode: 0644
+
+  - src: packaging/bin/tpost-alpine.sh
+    dst: /usr/bin/tpost-alpine
+    file_info:
+      mode: 0755
+
+  - src: packaging/openrc/tpostd.initd
+    dst: /etc/init.d/tpostd
+    file_info:
+      mode: 0755
+
+  - src: packaging/openrc/tpostd.confd
+    dst: /etc/conf.d/tpostd
+    type: config|noreplace
+    file_info:
+      mode: 0644
+
+  - src: docs/icon/tpost-icon-legacy-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/social.tpost.png
+    file_info:
+      mode: 0644
+
+  - src: LICENSE
+    dst: /usr/share/licenses/tpost-alpine/LICENSE
+    file_info:
+      mode: 0644

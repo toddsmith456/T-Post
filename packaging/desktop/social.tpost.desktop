@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=T-Post
+GenericName=Nostr Media & Publishing Toolbox
+Comment=Privacy-first Nostr toolbox for Blossom media, Social Bridges, Scheduled Notes & Dead Man's Switch
+Exec=/usr/bin/tpost %U
+Icon=social.tpost
+Terminal=false
+Categories=Network;Utility;
+Keywords=nostr;blossom;privacy;tor;bridges;scheduled;
+StartupWMClass=social-tbone-desktop-DesktopMainKt

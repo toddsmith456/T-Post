@@ -51,7 +51,7 @@ FORBIDDEN_DEPS=(
 
 say "== 1/4 forbidden dependencies =="
 for pat in "${FORBIDDEN_DEPS[@]}"; do
-  if grep -r -i -n -E "$pat" "$ROOT/app" "$ROOT/gradle" \
+  if grep -r -i -n -E "$pat" "$ROOT/app" "$ROOT/shared-core" "$ROOT/desktopApp" "$ROOT/alpineApp" "$ROOT/gradle" \
       --include='*.kts' --include='*.gradle' --include='*.toml' --include='*.kt' | grep -v 'privacy-check.sh' ; then
     fail "forbidden dependency pattern matched: $pat (see lines above)"
   fi
@@ -72,7 +72,7 @@ FORBIDDEN_IMPORTS=(
 )
 say "== 2/4 forbidden imports =="
 for pat in "${FORBIDDEN_IMPORTS[@]}"; do
-  if grep -r -n -E "$pat" "$ROOT/app/src" --include='*.kt' --include='*.java'; then
+  if grep -r -n -E "$pat" "$ROOT/app/src" "$ROOT/shared-core/src" "$ROOT/desktopApp/src" "$ROOT/alpineApp/src" --include='*.kt' --include='*.java'; then
     fail "forbidden import matched: $pat (see lines above)"
   fi
 done
@@ -144,7 +144,7 @@ FORBIDDEN_HOSTS=(
   'onesignal\.com'
 )
 for host in "${FORBIDDEN_HOSTS[@]}"; do
-  if grep -r -i -n -E "$host" "$ROOT/app/src" --include='*.kt' --include='*.xml'; then
+  if grep -r -i -n -E "$host" "$ROOT/app/src" "$ROOT/shared-core/src" "$ROOT/desktopApp/src" "$ROOT/alpineApp/src" --include='*.kt' --include='*.xml'; then
     fail "tracking endpoint matched: $host (see lines above)"
   fi
 done

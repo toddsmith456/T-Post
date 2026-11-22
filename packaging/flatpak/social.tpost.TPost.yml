@@ -1,0 +1,49 @@
+id: social.tpost.TPost
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.openjdk21
+command: tpost
+
+finish-args:
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  - --env=PATH=/app/jre/bin:/usr/bin
+  - --env=JAVA_HOME=/app/jre
+
+modules:
+  - name: openjdk21-runtime
+    buildsystem: simple
+    build-commands:
+      - /usr/lib/sdk/openjdk21/install.sh
+
+  - name: tpost
+    buildsystem: simple
+    build-commands:
+      - install -d /app/lib/tpost/lib
+      - cp -a lib/* /app/lib/tpost/lib/
+      - install -Dm644 social.tpost.desktop /app/share/applications/social.tpost.TPost.desktop
+      - sed -i 's|^Exec=.*|Exec=tpost %U|; s|^Icon=.*|Icon=social.tpost.TPost|' /app/share/applications/social.tpost.TPost.desktop
+      - install -Dm644 social.tpost.metainfo.xml /app/share/metainfo/social.tpost.TPost.metainfo.xml
+      - install -Dm644 tpost-icon-legacy-512.png /app/share/icons/hicolor/512x512/apps/social.tpost.TPost.png
+      - |
+        cat > /app/bin/tpost <<'EOF'
+        #!/bin/sh
+        exec /app/jre/bin/java -Dawt.useSystemAAFontSettings=on -cp "/app/lib/tpost/lib/*" social.tbone.desktop.DesktopMainKt "$@"
+        EOF
+        chmod 0755 /app/bin/tpost
+    sources:
+      - type: dir
+        path: stage
+      - type: file
+        path: ../desktop/social.tpost.desktop
+      - type: file
+        path: ../desktop/social.tpost.metainfo.xml
+      - type: file
+        path: ../../docs/icon/tpost-icon-legacy-512.png

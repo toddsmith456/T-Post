@@ -1,0 +1,4 @@
+# Configuration for /etc/init.d/tpostd on Alpine Linux
+TPOST_HOST="127.0.0.1"
+TPOST_PORT="8742"
+TPOST_USER="nobody:nobody"

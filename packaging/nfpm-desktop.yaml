@@ -1,0 +1,103 @@
+# nFPM declarative package definition for T-Post Desktop (Compose Multiplatform JVM)
+# Produces:
+#   - Debian / Ubuntu .deb: amd64 (x86_64) and arm64 (aarch64)
+#   - Fedora / RHEL / openSUSE .rpm: x86_64 and aarch64
+#
+# Environment variables expected (set by scripts/package-linux.sh):
+#   TPOST_VERSION     - semver from version.properties (e.g. 0.6.1)
+#   TPOST_ARCH        - amd64 | arm64 (nFPM maps automatically to x86_64 | aarch64 for RPM)
+#   TPOST_STAGE_DIR   - path to staged libs (desktopApp/build/linux-stage/linux-x64/lib or linux-arm64/lib)
+#   TPOST_ALPINE_JAR  - path to pure-JVM daemon JAR (for optional systemd user daemon)
+
+name: "tpost"
+arch: "${TPOST_ARCH}"
+platform: "linux"
+version: "${TPOST_VERSION}"
+release: "1"
+section: "net"
+priority: "optional"
+maintainer: "T-Post Contributors <maintainers@tpost.social>"
+description: |
+  T-Post — Privacy-first Nostr client for Desktop Linux
+  Features Blossom media management, unauthenticated Social Bridges
+  (Facebook, Bluesky, Mastodon, Telegram), Scheduled Notes, Dead Man's Switch,
+  local Tor proxy routing with kill-switch, and encrypted key vault storage.
+vendor: "T-Post Contributors"
+homepage: "https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post"
+license: "GPL-3.0-or-later"
+
+overrides:
+  deb:
+    depends:
+      - default-jre | openjdk-21-jre | openjdk-17-jre
+      - libx11-6
+      - libxext6
+      - libxrender1
+      - libxtst6
+      - libxi6
+      - libfontconfig1
+      - libgl1
+    recommends:
+      - tor
+      - ffmpeg
+      - libsecret-tools
+  rpm:
+    depends:
+      - java-21-openjdk | java-17-openjdk | jre-headless
+      - libX11
+      - libXext
+      - libXrender
+      - libXtst
+      - libXi
+      - fontconfig
+      - mesa-libGL
+    recommends:
+      - tor
+      - ffmpeg
+      - libsecret
+
+contents:
+  - src: "${TPOST_STAGE_DIR}/*"
+    dst: /usr/lib/tpost/lib/
+    file_info:
+      mode: 0644
+
+  - src: "${TPOST_ALPINE_JAR}"
+    dst: /usr/share/tpost/tpost-alpine.jar
+    file_info:
+      mode: 0644
+
+  - src: packaging/bin/tpost-desktop.sh
+    dst: /usr/bin/tpost
+    file_info:
+      mode: 0755
+
+  - src: packaging/bin/tpost-alpine.sh
+    dst: /usr/bin/tpost-alpine
+    file_info:
+      mode: 0755
+
+  - src: packaging/desktop/social.tpost.desktop
+    dst: /usr/share/applications/social.tpost.desktop
+    file_info:
+      mode: 0644
+
+  - src: packaging/desktop/social.tpost.metainfo.xml
+    dst: /usr/share/metainfo/social.tpost.metainfo.xml
+    file_info:
+      mode: 0644
+
+  - src: docs/icon/tpost-icon-legacy-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/social.tpost.png
+    file_info:
+      mode: 0644
+
+  - src: packaging/systemd/tpost-bridge.service
+    dst: /usr/lib/systemd/user/tpost-bridge.service
+    file_info:
+      mode: 0644
+
+  - src: LICENSE
+    dst: /usr/share/licenses/tpost/LICENSE
+    file_info:
+      mode: 0644

@@ -1,0 +1,5 @@
+v0.7.0 — Multiplatform Parity & Linux/Alpine Release:
+• Extracted :shared-core Kotlin Multiplatform module with zero Android dependencies
+• Added full Linux Desktop GUI (:desktopApp) and pure-musl Alpine Linux Web/CLI/OpenRC daemon (:alpineApp)
+• Full 3-tab parity across Android, Linux Desktop, and Alpine Linux: MEDIA (Blossom upload/mirror/sync/delete/link import), TOOLS (Social Bridges with .tpost-bridge encrypted backup, Scheduled Notes with NIP-88 polls, Dead Man's Switch), and SETTINGS (multi-account vault, Relays, Blossom BUD-03, Tor kill-switch, PBKDF2 PIN Lock, Decoy Notes, Duress Wipe)
+• Multi-arch Linux packages (.deb amd64/arm64, .rpm x86_64/aarch64, Alpine .apk x86_64/aarch64, Flatpak manifest) alongside signed Android release matrix

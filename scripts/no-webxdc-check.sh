@@ -33,7 +33,7 @@ done
 #    purpose, so they are excluded.
 say "== 2/3 webxdc identifiers in code, resources and Gradle config =="
 MATCHES=$(grep -r -n -i -E 'webxdc|\.xdc\b|xdcCustomTools|XdcModels|XdcRepository|LauncherXdc' \
-    "$ROOT/app/src" "$ROOT/app/build.gradle.kts" "$ROOT/gradle" "$ROOT/docs" \
+    "$ROOT/app/src" "$ROOT/app/build.gradle.kts" "$ROOT/shared-core/src" "$ROOT/shared-core/build.gradle.kts" "$ROOT/desktopApp/src" "$ROOT/desktopApp/build.gradle.kts" "$ROOT/alpineApp/src" "$ROOT/alpineApp/build.gradle.kts" "$ROOT/gradle" "$ROOT/docs" \
     --include='*.kt' --include='*.xml' --include='*.kts' --include='*.toml' \
     --include='*.md' --include='*.pro' --include='*.json' \
     2>/dev/null \
@@ -50,6 +50,7 @@ fi
 # 3. NIP-DC event kinds must not be declared.
 say "== 3/3 NIP-DC event kinds =="
 if grep -n -E 'WEBXDC_UPDATE|WEBXDC_REALTIME|4932|20932' \
+    "$ROOT/shared-core/src/jvmMain/kotlin/social/tbone/nostr/EventKind.kt" \
     "$ROOT/app/src/main/kotlin/social/tbone/nostr/EventKind.kt" 2>/dev/null; then
     fail "NIP-DC event kinds declared in EventKind.kt"
 fi

@@ -15,4 +15,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "bony"
+include(":shared-core")
+include(":alpineApp")
+include(":desktopApp")
 include(":app")

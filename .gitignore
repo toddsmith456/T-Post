@@ -24,3 +24,9 @@ fork-release.*
 release.keystore
 /dist/
 /app/release/
+
+shared-core/build/
+desktopApp/build/
+alpineApp/build/
+packaging/flatpak/stage/
+**/build/

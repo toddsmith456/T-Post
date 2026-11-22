@@ -39,6 +39,13 @@ class BonyApp : Application() {
 
         if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
         Timber.plant(FileLoggingTree(logFile))
+        social.tbone.logging.TLog.delegate = object : social.tbone.logging.TLog.Delegate {
+            override fun d(message: String, vararg args: Any?) = Timber.d(message, *args)
+            override fun i(message: String, vararg args: Any?) = Timber.i(message, *args)
+            override fun w(message: String, vararg args: Any?) = Timber.w(message, *args)
+            override fun w(t: Throwable?, message: String, vararg args: Any?) = Timber.w(t, message, *args)
+            override fun e(t: Throwable?, message: String, vararg args: Any?) = Timber.e(t, message, *args)
+        }
         Thread.setDefaultUncaughtExceptionHandler(
             CrashRecorder(File(filesDir, "logs/last-crash.log"), Thread.getDefaultUncaughtExceptionHandler()),
         )

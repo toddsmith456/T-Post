@@ -4,7 +4,106 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] — 2026-11-21
+
+### Verified Blossom Downloads & Checksums (`v0.7.0`, `versionCode=8`)
+
+All Android APKs are signed with the T-Post release key (SHA-256 cert fingerprint `7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7`, v2 + v3 verified) and mirrored on two content-addressed Blossom servers (`blossom.primal.net` and `nostr.download`). Full install and verification instructions: [`docs/releases/v0.7.0.md`](docs/releases/v0.7.0.md).
+
+- **`SHA256SUMS.txt`** (`8f2237270512ecdf411c5646ec6bbe1ebae78c0553b0bf7550cafded0473c12c`):
+  - Primal: `https://blossom.primal.net/8f2237270512ecdf411c5646ec6bbe1ebae78c0553b0bf7550cafded0473c12c.txt`
+  - Mirror: `https://nostr.download/8f2237270512ecdf411c5646ec6bbe1ebae78c0553b0bf7550cafded0473c12c.txt`
+
+| Artifact | Platform | Primary (`blossom.primal.net`) | Mirror (`nostr.download`) |
+| --- | --- | --- | --- |
+| `T-Post-0.7.0-direct-universal-release.apk` | Android (Universal) | `https://blossom.primal.net/bbfa660c7765dcb888744fbe76e9c873dbb83cc6ca68ff7160f33cfd2a507b92` | `https://nostr.download/bbfa660c7765dcb888744fbe76e9c873dbb83cc6ca68ff7160f33cfd2a507b92.zip` |
+| `T-Post-0.7.0-direct-arm64-v8a-release.apk` | Android (`arm64-v8a`) | `https://blossom.primal.net/809e29cdda47a71253ef37eed0e340cac8169bee86d6c01b831e6a07d8c67b50` | `https://nostr.download/809e29cdda47a71253ef37eed0e340cac8169bee86d6c01b831e6a07d8c67b50.zip` |
+| `T-Post-0.7.0-direct-armeabi-v7a-release.apk` | Android (`armeabi-v7a`) | `https://blossom.primal.net/66b6f6750c51f4d4793216d7d92ce6ab29525d5131907cef10fe69d99172cd47` | `https://nostr.download/66b6f6750c51f4d4793216d7d92ce6ab29525d5131907cef10fe69d99172cd47.zip` |
+| `T-Post-0.7.0-direct-x86_64-release.apk` | Android (`x86_64`) | `https://blossom.primal.net/47ab099644e820077a1998d7e005bbbabec9d05701bdc5b1bea63f644598cb4e` | `https://nostr.download/47ab099644e820077a1998d7e005bbbabec9d05701bdc5b1bea63f644598cb4e.zip` |
+| `T-Post-0.7.0-direct-x86-release.apk` | Android (`x86`) | `https://blossom.primal.net/fdee2375654a6b54b779a19f72f451f11f1f5bc1eecd9d5293650cb109051c31` | `https://nostr.download/fdee2375654a6b54b779a19f72f451f11f1f5bc1eecd9d5293650cb109051c31.zip` |
+| `T-Post-0.7.0-fdroid-universal-release.apk` | Android (F-Droid FOSS) | `https://blossom.primal.net/db6e5e88b9e3a86d396ac7cc1a4e1f70b34f4ccc3c69482762ce2d49aa9ec690` | `https://nostr.download/db6e5e88b9e3a86d396ac7cc1a4e1f70b34f4ccc3c69482762ce2d49aa9ec690.zip` |
+| `T-Post-0.7.0-beta-universal.apk` | Android Beta (`social.tpost.beta`) | `https://blossom.primal.net/53ce909669b351025f6c74098cc7ed0f7979898d2c52d538a5137ee840877e96` | `https://nostr.download/53ce909669b351025f6c74098cc7ed0f7979898d2c52d538a5137ee840877e96.zip` |
+| `tpost_0.7.0_amd64.deb` | Debian/Ubuntu (`amd64`) | `https://blossom.primal.net/e8e90b53ca91027a560788481c2b7ece28f5220b65944a50ca8292090761ed35` | `https://nostr.download/e8e90b53ca91027a560788481c2b7ece28f5220b65944a50ca8292090761ed35` |
+| `tpost_0.7.0_arm64.deb` | Debian/Ubuntu (`arm64`) | `https://blossom.primal.net/16d99b1e66ea4192e8f600864d7f8f36bae6b6a07940dcd7388078d2761505b6` | `https://nostr.download/16d99b1e66ea4192e8f600864d7f8f36bae6b6a07940dcd7388078d2761505b6` |
+| `tpost-0.7.0-1.x86_64.rpm` | Fedora/RHEL (`x86_64`) | `https://blossom.primal.net/4f314d0cc388f3469ddbdc947f42308aeb404f822e3c6e766265fb3387e75dda` | `https://nostr.download/4f314d0cc388f3469ddbdc947f42308aeb404f822e3c6e766265fb3387e75dda` |
+| `tpost-0.7.0-1.aarch64.rpm` | Fedora/RHEL (`aarch64`) | `https://blossom.primal.net/10af39d74a4b810b9d83795b57f5712cb0280dd2d3f7cfbc3186b0e5e3249921` | `https://nostr.download/10af39d74a4b810b9d83795b57f5712cb0280dd2d3f7cfbc3186b0e5e3249921` |
+| `tpost-alpine-0.7.0-r0.x86_64.apk` | Alpine Linux (`x86_64`, musl) | `https://blossom.primal.net/b361292cd1ac1b171fa40414fcfa19103b67570bf82e5d8f58d1dbde96ddcfb0` | `https://nostr.download/b361292cd1ac1b171fa40414fcfa19103b67570bf82e5d8f58d1dbde96ddcfb0.gz` |
+| `tpost-alpine-0.7.0-r0.aarch64.apk` | Alpine Linux (`aarch64`, musl) | `https://blossom.primal.net/593727c58f4dc4532191491a4222cb0662c574d62395fd611f9034c68eb6747c` | `https://nostr.download/593727c58f4dc4532191491a4222cb0662c574d62395fd611f9034c68eb6747c.gz` |
+
+### Added — Full Desktop & Alpine Feature Parity (Phase 4)
+
+- **Unified Pure-JVM Parity Engine (`:shared-core` `DesktopStateStore`, `DesktopRelayPublisher`, `DesktopTPostEngine`)**:
+  - Atomic crash-safe `state.json` persistence (`0600` permissions, zero native SQLite JNI so Alpine stays 100% pure-musl JVM) paired with AES-256-GCM `vault.enc`.
+  - **MEDIA**: Local file upload to Blossom with BUD-11 `kind 24242` auth and `BlossomServerPool` failover, external Blossom link import, BUD-04 `/mirror`, BUD-02 `/list` sync, and local/remote BUD-02 `DELETE`.
+  - **TOOLS — Social Bridges**: Live scraping (Facebook, Bluesky, Mastodon, Telegram) routed through Tor-aware `ImageClientProvider`, dedicated per-bridge secp256k1 identity, deduplication, Blossom image re-hosting, NIP-01 relay publishing, and Android-compatible `.tpost-bridge` encrypted backup export/import.
+  - **TOOLS — Scheduled Notes & Dead Man's Switch**: Full composer (text, Blossom media `imeta` tags, NIP-36 Content Warning, `#hashtags`, NIP-88 single/multi-choice polls), 30-second background execution loop, Dead Man's Switch arm/disarm, check-in reset, stealth-hide, and automatic firing on expiration.
+  - **SETTINGS & SECURITY**: Multi-account management (generate, `nsec1…`/hex import via `Nip19.nsecToHex`, `nsec1…` export, BIP-340 Schnorr self-check), Relay management, Blossom server pool + BUD-03 `kind 10063` server list publishing, Tor fail-closed kill-switch, PBKDF2 PIN Lock (120k iterations), Decoy Notes, and Duress Wipe.
+- **Desktop GUI (`:desktopApp`) & Pure-musl Alpine App (`:alpineApp`)**:
+  - Aligned both apps to T-Post's 3-tab toolbox (`MEDIA`, `TOOLS`, `SETTINGS`) with native file picker, clipboard helpers, PIN Lock / Decoy Notes gate on Desktop, full REST API + inline zero-CDN Web UI + live OpenRC daemon loop & CLI (`--upload`, `--run-due`, `--dms-checkin`) on Alpine.
+
+### Added — Desktop Apps & Native Linux Packaging Pipeline (Phase 3)
+
+- **Compose Multiplatform Desktop App (`:desktopApp`)**:
+  - Material 3 Bony dark-mode desktop GUI powered by Compose Multiplatform
+    `1.7.0` and `:shared-core` (Media/Add Blossom Link, Unified Social Bridges,
+    Scheduled Notes & Dead Man's Switch timer, Encrypted Key Vault + Schnorr
+    self-check + local Tor proxy probe + Duress Wipe).
+  - Supports `-PdesktopArch=linux-x64` and `-PdesktopArch=linux-arm64` via
+    `:desktopApp:stageLinuxDist` for cross-architecture Linux packaging.
+- **Pure-musl Alpine Linux App & OpenRC Daemon (`:alpineApp`)**:
+  - 100% pure-JVM, zero-glibc, zero-Skiko fat JAR (`:alpineApp:fatJar`)
+    running natively on Alpine's musl `openjdk21-jre`.
+  - Token-authenticated loopback Web UI (`127.0.0.1:8742`, inline zero-CDN
+    HTML/CSS/JS), CLI utilities (`--check-tor`, `--parse-blossom`,
+    `--inspect-bridge`), and OpenRC daemon mode (`--daemon`).
+- **Native Linux Packaging Pipeline (`packaging/`, `scripts/package-linux.sh`, `scripts/build-flatpak.sh`, `.github/workflows/build-desktop.yml`)**:
+  - `packaging/nfpm-desktop.yaml`: builds Debian/Ubuntu `.deb` (`amd64` +
+    `arm64`) and Fedora/RHEL/openSUSE `.rpm` (`x86_64` + `aarch64`) with
+    Freedesktop `.desktop`, AppStream `metainfo.xml`, 512px icon, and
+    `systemd --user` service.
+  - `packaging/nfpm-alpine.yaml` + `packaging/alpine/APKBUILD`: builds
+    pure-musl Alpine `.apk` (`x86_64` + `aarch64`) with OpenRC init/conf
+    scripts (`/etc/init.d/tpostd`, `/etc/conf.d/tpostd`).
+  - `packaging/flatpak/social.tpost.TPost.yml`: Flatpak manifest
+    (`org.freedesktop.Platform//24.08` + `openjdk21` SDK extension, Wayland/X11,
+    DRI, Secret Service, zero `--filesystem=host`) for `x86_64` & `aarch64`.
+  - `.github/workflows/build-desktop.yml`: end-to-end build + real container
+    install tests on Debian Bookworm, Fedora 41, Alpine 3.21 musl, and Flatpak
+    (`ubuntu-24.04` + `ubuntu-24.04-arm`).
+
+### Added — Multi-Platform `:shared-core` Extraction & Desktop/Alpine Pipeline (Phase 2)
+
+- **New Kotlin Multiplatform `:shared-core` module (`shared-core/`)**:
+  - Extracted **61 pure-JVM core files** (Nostr BIP-340 Schnorr crypto/signing,
+    NIP-01/19/44/88, relay WebSockets & `RelayPool`, Blossom BUD-01/02 client,
+    auth, server pool & link parser, all 4 Social Bridge parsers & fetchers,
+    encrypted `.tpost-bridge` backup crypto, `PinHasher`, list/relay formats,
+    and `LinkCleaner`) into `:shared-core` with zero Android dependencies.
+  - Decoupled `Event.kt` (`VerifiedEventCache` → synchronized bounded
+    `LinkedHashMap`), `Nip44.kt` (`java.util.Base64`), and multiplatform
+    `TLog` facade (bridged to `Timber` in Android's `BonyApp`).
+  - Added shared `Crypto.generateKeyPair`, `Crypto.derivePublicKey`,
+    `Crypto.schnorrSign`, and `Crypto.signEvent` for byte-for-byte Nostr
+    cryptographic parity between Android and Desktop/Alpine.
+- **Multi-Platform Adapter Contracts & Pure-JVM Desktop/Alpine Implementations**:
+  - `social.tbone.platform.*` interfaces (`PlatformStoragePaths`,
+    `PlatformKeyVault`, `PlatformScheduler`, `PlatformTorProxy`,
+    `PlatformMediaTranscoder`).
+  - Pure-JVM `social.tbone.platform.desktop.*` adapters (zero glibc/JNI):
+    - `DesktopStoragePaths` (XDG Base Directory Spec on Linux/Alpine, macOS, Windows)
+    - `DesktopKeyVault` (PBKDF2-HMAC-SHA256 + AES-256-GCM encrypted vault with `0600` POSIX permissions & duress wipe)
+    - `DesktopLocalKeySigner` (full `NostrSigner` for Desktop & Alpine)
+    - `DesktopBackgroundScheduler` (daemon-thread `ScheduledExecutorService`)
+    - `DesktopMediaTranscoder` (ImageIO EXIF/GPS stripper + GIF preservation + `ffmpeg` detection)
+    - `DesktopTorProxyProvider` (local Tor `9050`/`9150`/`8118` detection + fail-closed kill-switch)
+- **Multi-Platform CI & Verification Pipeline**:
+  - Added `.github/workflows/ci-multiplatform.yml` running `:shared-core:jvmTest`
+    across Ubuntu `x86_64`, Ubuntu `arm64`, and **Alpine Linux `musl` (`alpine:3.21` + `openjdk21`)**, plus Android flavor unit tests.
+  - Added `scripts/test-shared-core.sh` and extended `scripts/privacy-check.sh`
+    and `scripts/no-webxdc-check.sh` to cover `:shared-core`.
+  - Migrated 12 pure-core unit test suites + added `DesktopPlatformAdaptersTest`
+    (`:shared-core:jvmTest`: 13 suites / 62 tests; `:app:testDirectDebugUnitTest`:
+    6 suites / 30 tests; total 19 suites / 92 tests).
 
 ## [0.6.1] — 2026-11-21
 

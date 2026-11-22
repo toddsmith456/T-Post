@@ -1,0 +1,28 @@
+name: Build Linux & Alpine Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  package-linux-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install nfpm
+        run: |
+          curl -sSL https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_Linux_x86_64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin nfpm
+          nfpm --version
+      - name: Build multi-arch .deb, .rpm, and Alpine .apk packages
+        run: bash scripts/package-linux.sh dist/linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tpost-linux-packages
+          path: dist/linux/

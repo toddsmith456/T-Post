@@ -39,7 +39,14 @@ object FacebookBridgeNoteBuilder {
 
         val linkTitle = post.linkTitle?.trim().orEmpty()
         val linkDomain = post.linkDomain?.trim().orEmpty()
-        if (linkTitle.isNotEmpty() && !primaryText.contains(linkTitle, ignoreCase = true)) {
+        val linkUrl = post.linkUrl?.trim().orEmpty()
+        if (linkUrl.isNotEmpty() && !primaryText.contains(linkUrl, ignoreCase = true)) {
+            parts += if (linkTitle.isNotEmpty() && !primaryText.contains(linkTitle, ignoreCase = true)) {
+                "$linkTitle\n$linkUrl"
+            } else {
+                linkUrl
+            }
+        } else if (linkTitle.isNotEmpty() && !primaryText.contains(linkTitle, ignoreCase = true)) {
             parts += if (linkDomain.isNotEmpty()) "$linkTitle ($linkDomain)" else linkTitle
         }
 
@@ -54,6 +61,11 @@ object FacebookBridgeNoteBuilder {
         val content = parts.joinToString("\n\n").trim()
 
         val tags = mutableListOf<JsonArray>()
+
+        // NIP-36 content-warning tag when the source post carries a CW (e.g. Mastodon).
+        post.contentWarning?.trim()?.takeIf { it.isNotEmpty() }?.let { cw ->
+            tags += JsonArray(listOf(JsonPrimitive("content-warning"), JsonPrimitive(cw)))
+        }
 
         // NIP-92 imeta tags for every Blossom-hosted image so Nostr clients can
         // size and verify media cleanly.

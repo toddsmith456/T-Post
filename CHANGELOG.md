@@ -6,6 +6,33 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-21
+
+### Added — Unified Social Bridges (Open Social Pack)
+
+- Upgraded the Facebook Bridge tool into a unified **Social Bridges** hub
+  supporting **4 platforms** with zero login, zero API keys, and Tor/Orbot
+  routing through T-Post's network stack (Room v21, migration 20→21):
+  - **Facebook** — public profiles and pages (existing engine preserved).
+  - **Bluesky** — official unauthenticated AT Protocol AppView
+    (`public.api.bsky.app` `getProfile` + `getAuthorFeed`), expanding rich-text
+    link facets, multi-photo/external-card/quote embeds, and bridging author
+    self-replies as NIP-10 replies.
+  - **Mastodon / Fediverse** — public Mastodon REST API
+    (`/api/v1/accounts/lookup` + `/statuses`) with automatic `.rss` XML fallback
+    for Pleroma, Akkoma, GoToSocial, Pixelfed, and Fediverse-enabled Threads
+    accounts; preserves NIP-36 `content-warning` tags and author self-replies.
+  - **Telegram Public Channels** — static `https://t.me/s/<channel>` parser
+    with sequential `data-post` deduplication, multi-photo albums, link
+    previews, and forwarded-from attribution.
+- **Smart Add Bridge UI**: platform selector chips with automatic platform
+  detection when pasting a URL or Fediverse handle, platform badges (`FB`,
+  `BSKY`, `FEDI`, `TG`), and a platform filter bar when bridging multiple
+  networks.
+- **Backwards-compatible `.tpost-bridge` backups**: encrypted exports now store
+  the source platform and seamlessly import v0.4.0 Facebook backups as well as
+  multi-platform v0.5.0 backups.
+
 ## [0.4.0] — 2026-11-21
 
 ### Added — Tools tab & Facebook Bridge

@@ -1,7 +1,67 @@
 package social.tbone.bridge
 
 /**
- * Scraped snapshot of a public Facebook profile or page plus its latest posts.
+ * Supported source platforms for T-Post's unified Social Bridges engine.
+ */
+enum class BridgePlatform(
+    val id: String,
+    val displayName: String,
+    val shortTag: String,
+    val handlePrefix: String,
+    val inputLabel: String,
+    val inputPlaceholder: String,
+    val pinnedCommentLabel: String,
+    val sourceLinkLabel: String,
+) {
+    FACEBOOK(
+        id = "FACEBOOK",
+        displayName = "Facebook",
+        shortTag = "FB",
+        handlePrefix = "fb/",
+        inputLabel = "Facebook profile URL or username",
+        inputPlaceholder = "e.g. NASA or facebook.com/NASA",
+        pinnedCommentLabel = "Bridge pinned comments by same account (e.g. links)",
+        sourceLinkLabel = "Append Facebook link to bridged notes",
+    ),
+    BLUESKY(
+        id = "BLUESKY",
+        displayName = "Bluesky",
+        shortTag = "BSKY",
+        handlePrefix = "bsky/",
+        inputLabel = "Bluesky handle or profile URL",
+        inputPlaceholder = "e.g. bsky.app or alice.bsky.social",
+        pinnedCommentLabel = "Bridge author self-replies (e.g. follow-up links)",
+        sourceLinkLabel = "Append Bluesky post link to bridged notes",
+    ),
+    MASTODON(
+        id = "MASTODON",
+        displayName = "Mastodon",
+        shortTag = "FEDI",
+        handlePrefix = "fedi/",
+        inputLabel = "Mastodon / Fediverse handle or URL",
+        inputPlaceholder = "e.g. @Gargron@mastodon.social",
+        pinnedCommentLabel = "Bridge author self-replies (e.g. thread links)",
+        sourceLinkLabel = "Append Fediverse post link to bridged notes",
+    ),
+    TELEGRAM(
+        id = "TELEGRAM",
+        displayName = "Telegram",
+        shortTag = "TG",
+        handlePrefix = "tg/",
+        inputLabel = "Public Telegram channel username or t.me URL",
+        inputPlaceholder = "e.g. durov or t.me/durov",
+        pinnedCommentLabel = "Bridge pinned channel follow-ups when available",
+        sourceLinkLabel = "Append Telegram post link to bridged notes",
+    );
+
+    companion object {
+        fun fromId(raw: String?): BridgePlatform =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: FACEBOOK
+    }
+}
+
+/**
+ * Scraped snapshot of a public social profile or channel plus its latest posts.
  */
 data class FacebookProfileData(
     val canonicalUrl: String,
@@ -62,7 +122,11 @@ data class FacebookPostData(
     val linkTitle: String? = null,
     /** Attached link domain, if any. */
     val linkDomain: String? = null,
-    /** Permalink URL to the Facebook post when known. */
+    /** Attached external link URL when separate from post text (e.g. Bluesky/Mastodon link cards). */
+    val linkUrl: String? = null,
+    /** Content warning / spoiler text (e.g. Mastodon CW -> NIP-36 tag). */
+    val contentWarning: String? = null,
+    /** Permalink URL to the source post when known. */
     val permalinkUrl: String? = null,
     /** Image URLs attached to the post (album photos or single photo), in display order. */
     val imageUrls: List<String> = emptyList(),
@@ -121,7 +185,7 @@ data class BridgeSyncResult(
  * Progress step surfaced in the UI while creating a new bridge.
  */
 enum class BridgeCreationStep(val label: String) {
-    FETCHING_PROFILE("Fetching Facebook profile…"),
+    FETCHING_PROFILE("Fetching source profile & recent posts…"),
     UPLOADING_AVATAR("Uploading profile picture to Blossom…"),
     CREATING_ACCOUNT("Creating Nostr account & publishing profile…"),
     INITIAL_SYNC("Setting up post sync & alarm schedule…"),

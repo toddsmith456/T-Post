@@ -73,9 +73,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import social.tbone.bridge.BridgeInitialBackfill
+import social.tbone.bridge.BridgePlatform
 import social.tbone.bridge.FacebookBridgeAlarmScheduler
 import social.tbone.bridge.FacebookBridgeBackupCrypto
-import social.tbone.bridge.FacebookUrlNormalizer
+import social.tbone.bridge.SocialBridgeUrlNormalizer
 import social.tbone.db.FacebookBridgeEntity
 import social.tbone.nostr.Nip19
 import social.tbone.ui.theme.BonyColors
@@ -113,6 +114,7 @@ fun FacebookBridgeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var showAddDialog by remember { mutableStateOf(false) }
+    var selectedPlatformFilter by remember { mutableStateOf<BridgePlatform?>(null) }
     var editingIntervalBridge by remember { mutableStateOf<FacebookBridgeEntity?>(null) }
     var exportingBridge by remember { mutableStateOf<FacebookBridgeEntity?>(null) }
     var deletingBridge by remember { mutableStateOf<FacebookBridgeEntity?>(null) }
@@ -172,7 +174,7 @@ fun FacebookBridgeScreen(
                     .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
             )
             Text(
-                text = "facebook bridge",
+                text = "social bridges",
                 style = BonyType.body.copy(color = BonyColors.Text),
                 modifier = Modifier.weight(1f),
             )
@@ -300,7 +302,41 @@ fun FacebookBridgeScreen(
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
         }
 
+        // ── Platform filter bar (shown when bridges span multiple platforms) ─
+        val activePlatforms = remember(state.bridges) {
+            state.bridges.map { BridgePlatform.fromId(it.platform) }.distinct()
+        }
+        if (activePlatforms.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ChoiceChip(
+                    label = "all (${state.bridges.size})",
+                    selected = selectedPlatformFilter == null,
+                    onClick = { selectedPlatformFilter = null },
+                )
+                activePlatforms.forEach { p ->
+                    val count = state.bridges.count { BridgePlatform.fromId(it.platform) == p }
+                    ChoiceChip(
+                        label = "${p.shortTag} ($count)",
+                        selected = selectedPlatformFilter == p,
+                        onClick = { selectedPlatformFilter = if (selectedPlatformFilter == p) null else p },
+                    )
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+        }
+
         // ── Main content ─────────────────────────────────────────────────────
+        val visibleBridges = remember(state.bridges, selectedPlatformFilter) {
+            val filter = selectedPlatformFilter
+            if (filter == null) state.bridges
+            else state.bridges.filter { BridgePlatform.fromId(it.platform) == filter }
+        }
         if (state.bridges.isEmpty()) {
             EmptyBridgesState(
                 onAddClick = { showAddDialog = true },
@@ -315,7 +351,7 @@ fun FacebookBridgeScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
             ) {
-                items(state.bridges, key = { it.id }) { bridge ->
+                items(visibleBridges, key = { it.id }) { bridge ->
                     val isSyncing = bridge.id in state.syncingBridgeIds
                     val isRefreshing = bridge.id in state.refreshingBridgeIds
                     val showHistory = expandedHistoryBridgeId == bridge.id
@@ -353,8 +389,9 @@ fun FacebookBridgeScreen(
             creationStepLabel = state.creationStep?.label,
             error = state.error,
             onDismiss = { if (!state.creating) showAddDialog = false },
-            onCreate = { input, intervalMinutes, backfill, includeLink, bridgePinned ->
+            onCreate = { platform, input, intervalMinutes, backfill, includeLink, bridgePinned ->
                 viewModel.createBridge(
+                    platform = platform,
                     rawProfileInput = input,
                     syncIntervalMinutes = intervalMinutes,
                     initialBackfill = backfill,
@@ -464,15 +501,15 @@ private fun EmptyBridgesState(
         }
         Spacer(Modifier.height(14.dp))
         Text(
-            text = "no facebook bridges yet",
+            text = "no social bridges yet",
             style = BonyType.body.copy(color = BonyColors.Text),
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Add any public Facebook profile or page. T-Post will:\n" +
-                "• create a new Nostr account matching its name, bio & photo\n" +
+            text = "Mirror public accounts from Facebook, Bluesky, Mastodon / Fediverse, or Telegram channels onto Nostr. T-Post will:\n" +
+                "• create a dedicated Nostr account matching name, bio & photo\n" +
                 "• wake up on your schedule via Android alarm\n" +
-                "• re-host post photos to Blossom, bridge pinned author comments & publish to Nostr\n" +
+                "• re-host photos to Blossom & bridge pinned author comments / self-replies\n" +
                 "• export/import encrypted backups to move bridges between phones",
             style = BonyType.meta.copy(color = BonyColors.TextMute),
         )
@@ -530,7 +567,10 @@ private fun BridgeCard(
     val shortNpub = remember(npub) {
         if (npub.length > 20) "${npub.take(12)}…${npub.takeLast(6)}" else npub
     }
-    val handle = remember(bridge.fbUrl) { FacebookUrlNormalizer.displayHandle(bridge.fbUrl) }
+    val platform = remember(bridge.platform) { BridgePlatform.fromId(bridge.platform) }
+    val handle = remember(platform, bridge.fbUrl) {
+        SocialBridgeUrlNormalizer.displayHandle(platform, bridge.fbUrl)
+    }
 
     Column(
         modifier = Modifier
@@ -571,14 +611,25 @@ private fun BridgeCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = platform.shortTag,
+                        style = BonyType.caption.copy(color = BonyColors.Accent),
+                        modifier = Modifier
+                            .appBorder(1.dp, BonyColors.Accent)
+                            .background(BonyColors.SurfaceAlt)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = bridge.fbName,
+                        style = BonyType.body.copy(color = BonyColors.Text),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
-                    text = bridge.fbName,
-                    style = BonyType.body.copy(color = BonyColors.Text),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "fb/$handle",
+                    text = "${platform.handlePrefix}$handle",
                     style = BonyType.caption.copy(color = BonyColors.TextMute),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -851,8 +902,9 @@ private fun AddBridgeDialog(
     creationStepLabel: String?,
     error: String?,
     onDismiss: () -> Unit,
-    onCreate: (String, Int, BridgeInitialBackfill, Boolean, Boolean) -> Unit,
+    onCreate: (BridgePlatform, String, Int, BridgeInitialBackfill, Boolean, Boolean) -> Unit,
 ) {
+    var selectedPlatform by remember { mutableStateOf(BridgePlatform.FACEBOOK) }
     var profileInput by remember { mutableStateOf("") }
     var selectedInterval by remember { mutableIntStateOf(60) }
     var useCustomInterval by remember { mutableStateOf(false) }
@@ -872,7 +924,7 @@ private fun AddBridgeDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "add facebook bridge",
+                text = "add social bridge",
                 style = BonyType.body.copy(color = BonyColors.Text),
             )
         },
@@ -883,13 +935,38 @@ private fun AddBridgeDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Text(
+                    text = "source platform",
+                    style = BonyType.caption.copy(color = BonyColors.TextMute),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BridgePlatform.entries.forEach { p ->
+                        ChoiceChip(
+                            label = p.displayName,
+                            selected = selectedPlatform == p,
+                            enabled = !creating,
+                            onClick = { selectedPlatform = p },
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = profileInput,
-                    onValueChange = { profileInput = it },
+                    onValueChange = { next ->
+                        profileInput = next
+                        SocialBridgeUrlNormalizer.detectPlatform(next)?.let { detected ->
+                            selectedPlatform = detected
+                        }
+                    },
                     enabled = !creating,
                     singleLine = true,
-                    label = { Text("Facebook profile URL or username") },
-                    placeholder = { Text("e.g. NASA or facebook.com/NASA") },
+                    label = { Text(selectedPlatform.inputLabel) },
+                    placeholder = { Text(selectedPlatform.inputPlaceholder) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -967,7 +1044,7 @@ private fun AddBridgeDialog(
                         onCheckedChange = { bridgePinnedComments = it },
                     )
                     Text(
-                        text = "Bridge pinned comments by same account (e.g. links)",
+                        text = selectedPlatform.pinnedCommentLabel,
                         style = BonyType.meta.copy(color = BonyColors.Text),
                     )
                 }
@@ -984,7 +1061,7 @@ private fun AddBridgeDialog(
                         onCheckedChange = { includeSourceLink = it },
                     )
                     Text(
-                        text = "Append Facebook link to bridged notes",
+                        text = selectedPlatform.sourceLinkLabel,
                         style = BonyType.meta.copy(color = BonyColors.Text),
                     )
                 }
@@ -1023,7 +1100,7 @@ private fun AddBridgeDialog(
             TextButton(
                 enabled = !creating && profileInput.isNotBlank(),
                 onClick = {
-                    onCreate(profileInput, resolvedInterval, backfill, includeSourceLink, bridgePinnedComments)
+                    onCreate(selectedPlatform, profileInput, resolvedInterval, backfill, includeSourceLink, bridgePinnedComments)
                 },
             ) {
                 Text(

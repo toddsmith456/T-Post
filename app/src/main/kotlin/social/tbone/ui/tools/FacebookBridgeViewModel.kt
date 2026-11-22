@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import social.tbone.bridge.BridgeCreationStep
 import social.tbone.bridge.BridgeInitialBackfill
+import social.tbone.bridge.BridgePlatform
 import social.tbone.bridge.FacebookBridgeManager
 import social.tbone.db.FacebookBridgeEntity
 import social.tbone.db.FacebookBridgedPostEntity
@@ -74,6 +75,7 @@ class FacebookBridgeViewModel @Inject constructor(
         manager.observePublishedPosts(bridgeId, limit = 15)
 
     fun createBridge(
+        platform: BridgePlatform,
         rawProfileInput: String,
         syncIntervalMinutes: Int,
         initialBackfill: BridgeInitialBackfill,
@@ -93,6 +95,7 @@ class FacebookBridgeViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 manager.createBridge(
+                    platform = platform,
                     rawProfileInput = rawProfileInput,
                     syncIntervalMinutes = syncIntervalMinutes,
                     initialBackfill = initialBackfill,
@@ -107,7 +110,7 @@ class FacebookBridgeViewModel @Inject constructor(
                     it.copy(
                         creating = false,
                         creationStep = null,
-                        message = "Created bridge & Nostr account for ${bridge.fbName}",
+                        message = "Created ${platform.displayName} bridge & Nostr account for ${bridge.fbName}",
                     )
                 }
                 onCreated()
@@ -116,7 +119,7 @@ class FacebookBridgeViewModel @Inject constructor(
                     it.copy(
                         creating = false,
                         creationStep = null,
-                        error = e.message ?: "Could not create Facebook bridge",
+                        error = e.message ?: "Could not create ${platform.displayName} bridge",
                     )
                 }
             }
@@ -139,12 +142,12 @@ class FacebookBridgeViewModel @Inject constructor(
                     message = if (result.error == null) {
                         when {
                             result.postsPublished > 0 && result.pinnedCommentsPublished > 0 ->
-                                "Published ${result.postsPublished} post${if (result.postsPublished == 1) "" else "s"} + ${result.pinnedCommentsPublished} pinned comment${if (result.pinnedCommentsPublished == 1) "" else "s"}"
+                                "Published ${result.postsPublished} post${if (result.postsPublished == 1) "" else "s"} + ${result.pinnedCommentsPublished} pinned reply${if (result.pinnedCommentsPublished == 1) "" else "ies"}"
                             result.postsPublished > 0 ->
                                 "Published ${result.postsPublished} new post${if (result.postsPublished == 1) "" else "s"} to Nostr"
                             result.pinnedCommentsPublished > 0 ->
-                                "Published ${result.pinnedCommentsPublished} pinned comment${if (result.pinnedCommentsPublished == 1) "" else "s"} to Nostr"
-                            else -> "Checked Facebook — no new posts"
+                                "Published ${result.pinnedCommentsPublished} pinned reply${if (result.pinnedCommentsPublished == 1) "" else "ies"} to Nostr"
+                            else -> "Checked source — no new posts"
                         }
                     } else null,
                     error = result.error,

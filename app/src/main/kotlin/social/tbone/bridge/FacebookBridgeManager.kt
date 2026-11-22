@@ -65,7 +65,7 @@ class FacebookBridgeManager @Inject constructor(
     private val signerFactory: NostrSignerFactory,
     private val blossomUploader: BlossomUploader,
     private val profileRepository: ProfileRepository,
-    private val fetcher: FacebookProfileFetcher,
+    private val fetcher: SocialBridgeFetcher,
     private val relayPublisher: BridgeRelayPublisher,
     private val alarmScheduler: FacebookBridgeAlarmScheduler,
     private val appSettings: AppSettings,
@@ -86,6 +86,7 @@ class FacebookBridgeManager @Inject constructor(
      * handles the initial post backfill/baseline, and starts the alarm schedule.
      */
     suspend fun createBridge(
+        platform: BridgePlatform = BridgePlatform.FACEBOOK,
         rawProfileInput: String,
         syncIntervalMinutes: Int,
         initialBackfill: BridgeInitialBackfill = BridgeInitialBackfill.FUTURE_ONLY,
@@ -93,9 +94,9 @@ class FacebookBridgeManager @Inject constructor(
         bridgePinnedComments: Boolean = true,
         onStep: (BridgeCreationStep) -> Unit = {},
     ): FacebookBridgeEntity = withContext(Dispatchers.IO) {
-        val canonicalUrl = FacebookUrlNormalizer.normalize(rawProfileInput)
+        val canonicalUrl = SocialBridgeUrlNormalizer.normalize(platform, rawProfileInput)
             ?: throw IllegalArgumentException(
-                "Enter a valid Facebook profile URL or username (for example: NASA or facebook.com/NASA).",
+                "Enter a valid ${platform.displayName} handle or URL (${platform.inputPlaceholder}).",
             )
 
         val existing = dao.getByFbUrl(canonicalUrl)
@@ -105,9 +106,10 @@ class FacebookBridgeManager @Inject constructor(
 
         val interval = syncIntervalMinutes.coerceAtLeast(FacebookBridgeAlarmScheduler.MIN_INTERVAL_MINUTES)
 
-        // 1. Fetch profile metadata + initial timeline posts from Facebook.
+        // 1. Fetch profile metadata + initial timeline posts from the source platform.
         onStep(BridgeCreationStep.FETCHING_PROFILE)
         val profile = fetcher.fetch(
+            platform = platform,
             canonicalUrl = canonicalUrl,
             enrichProfile = true,
             includeDesktopForComments = bridgePinnedComments,
@@ -179,6 +181,7 @@ class FacebookBridgeManager @Inject constructor(
         onStep(BridgeCreationStep.INITIAL_SYNC)
         val now = System.currentTimeMillis()
         val initialEntity = FacebookBridgeEntity(
+            platform = platform.id,
             fbUrl = profile.canonicalUrl,
             fbPageId = profile.pageId,
             fbName = profile.name,
@@ -322,6 +325,7 @@ class FacebookBridgeManager @Inject constructor(
 
             var updated = bridge
             try {
+                val platform = BridgePlatform.fromId(bridge.platform)
                 val signer = signerFactory.forPubkey(bridge.nostrPubkey)
                     ?: error("Bridge Nostr key missing — recreate the bridge")
                 val account = accountRepository.getAccount(bridge.nostrPubkey)
@@ -329,6 +333,7 @@ class FacebookBridgeManager @Inject constructor(
                     ?: Tunables.NEW_INSTALL_RELAYS
 
                 val fetched = fetcher.fetch(
+                    platform = platform,
                     canonicalUrl = bridge.fbUrl,
                     enrichProfile = false,
                     includeDesktopForComments = bridge.bridgePinnedComments,
@@ -427,6 +432,7 @@ class FacebookBridgeManager @Inject constructor(
                             permalinkFetchesRemaining--
                             runCatching {
                                 fetcher.fetchPinnedCommentForPost(
+                                    platform = platform,
                                     permalinkUrl = permalink,
                                     pageId = effectiveBridge.fbPageId,
                                     pageName = effectiveBridge.fbName,
@@ -530,13 +536,14 @@ class FacebookBridgeManager @Inject constructor(
      */
     suspend fun refreshBridgeProfile(bridgeId: Long): FacebookBridgeEntity = withContext(Dispatchers.IO) {
         val bridge = dao.getById(bridgeId) ?: error("Bridge not found")
+        val platform = BridgePlatform.fromId(bridge.platform)
         val signer = signerFactory.forPubkey(bridge.nostrPubkey)
             ?: error("Bridge Nostr key missing")
         val account = accountRepository.getAccount(bridge.nostrPubkey)
         val relays = account?.effectiveRelays()?.ifEmpty { Tunables.NEW_INSTALL_RELAYS }
             ?: Tunables.NEW_INSTALL_RELAYS
 
-        val profile = fetcher.fetch(bridge.fbUrl, enrichProfile = true)
+        val profile = fetcher.fetch(platform = platform, canonicalUrl = bridge.fbUrl, enrichProfile = true)
 
         val avatarUrl = profile.avatarUrl?.let { url ->
             runCatching {
@@ -662,6 +669,7 @@ class FacebookBridgeManager @Inject constructor(
                     relayListConfigured = account.relayListConfigured,
                 ),
                 bridge = ExportedBridgeConfig(
+                    platform = bridge.platform,
                     fbUrl = bridge.fbUrl,
                     fbPageId = bridge.fbPageId,
                     fbName = bridge.fbName,
@@ -698,7 +706,10 @@ class FacebookBridgeManager @Inject constructor(
         }
 
         val encryptedBytes = FacebookBridgeBackupCrypto.encrypt(payload, passphrase)
-        val fileName = FacebookBridgeBackupCrypto.suggestedFileName(bridge.fbName)
+        val fileName = FacebookBridgeBackupCrypto.suggestedFileName(
+            name = bridge.fbName,
+            platform = BridgePlatform.fromId(bridge.platform),
+        )
         Timber.i(
             "fb-bridge: exported bridge=%d (%s) with %d post records",
             bridge.id,
@@ -730,7 +741,8 @@ class FacebookBridgeManager @Inject constructor(
             throw IllegalArgumentException("Backup private key does not match its public key.")
         }
 
-        val normalizedFbUrl = FacebookUrlNormalizer.normalize(payload.bridge.fbUrl)
+        val platform = BridgePlatform.fromId(payload.bridge.platform)
+        val normalizedFbUrl = SocialBridgeUrlNormalizer.normalize(platform, payload.bridge.fbUrl)
             ?: payload.bridge.fbUrl
 
         val existingByUrl = dao.getByFbUrl(normalizedFbUrl)
@@ -778,6 +790,7 @@ class FacebookBridgeManager @Inject constructor(
         if (existing != null) {
             bridgeId = existing.id
             savedBridge = existing.copy(
+                platform = platform.id,
                 fbUrl = normalizedFbUrl,
                 fbPageId = payload.bridge.fbPageId ?: existing.fbPageId,
                 fbName = payload.bridge.fbName,
@@ -795,6 +808,7 @@ class FacebookBridgeManager @Inject constructor(
             dao.update(savedBridge)
         } else {
             val newEntity = FacebookBridgeEntity(
+                platform = platform.id,
                 fbUrl = normalizedFbUrl,
                 fbPageId = payload.bridge.fbPageId,
                 fbName = payload.bridge.fbName,
@@ -957,8 +971,10 @@ class FacebookBridgeManager @Inject constructor(
             ?.takeIf { FacebookHtmlParser.isPostPermalink(it, bridge.fbUrl) }
             ?: return null
         onPermalinkFetched()
+        val platform = BridgePlatform.fromId(bridge.platform)
         return runCatching {
             fetcher.fetchPinnedCommentForPost(
+                platform = platform,
                 permalinkUrl = permalink,
                 pageId = bridge.fbPageId,
                 pageName = bridge.fbName,

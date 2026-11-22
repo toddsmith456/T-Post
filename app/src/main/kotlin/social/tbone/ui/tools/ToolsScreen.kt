@@ -45,7 +45,7 @@ fun ToolsScreen(
     val summary by viewModel.summary.collectAsStateWithLifecycle()
 
     val bridgeSubtitle = when {
-        summary.totalBridges == 0 -> "mirror Facebook profiles & auto-post to Nostr"
+        summary.totalBridges == 0 -> "Facebook · Bluesky · Mastodon · Telegram → Nostr"
         summary.activeBridges > 0 -> {
             val activeLabel = "${summary.activeBridges} active"
             val postsLabel = "${summary.totalSyncedPosts} post${if (summary.totalSyncedPosts == 1) "" else "s"} synced"
@@ -91,7 +91,7 @@ fun ToolsScreen(
 
         ToolRow(
             icon = Icons.Outlined.Sync,
-            title = "facebook bridge",
+            title = "social bridges",
             subtitle = bridgeSubtitle,
             hasBadge = summary.activeBridges > 0,
             onClick = onOpenFacebookBridge,

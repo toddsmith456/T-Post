@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FacebookBridgeEntity::class,
         FacebookBridgedPostEntity::class,
     ],
-    version = 20,
+    version = 21,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -342,6 +342,18 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "ALTER TABLE fb_bridged_posts ADD COLUMN pinnedCommentEventId TEXT"
+                )
+            }
+        }
+
+        /**
+         * v21 — Multi-platform Social Bridges support (Facebook, Bluesky,
+         * Mastodon/Fediverse, Telegram). Existing bridges default to FACEBOOK.
+         */
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE fb_bridges ADD COLUMN platform TEXT NOT NULL DEFAULT 'FACEBOOK'"
                 )
             }
         }

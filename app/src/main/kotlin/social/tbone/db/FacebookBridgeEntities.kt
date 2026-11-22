@@ -29,7 +29,9 @@ import kotlinx.coroutines.flow.Flow
 )
 data class FacebookBridgeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** Normalized canonical Facebook URL (e.g. https://www.facebook.com/NASA). */
+    /** Platform identifier matching [social.tbone.bridge.BridgePlatform.id]. */
+    val platform: String = "FACEBOOK",
+    /** Normalized canonical source profile/channel URL. */
     val fbUrl: String,
     /** Numeric Facebook page/profile ID when discovered. */
     val fbPageId: String? = null,

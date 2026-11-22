@@ -46,6 +46,7 @@ data class ExportedBridgeAccount(
 
 @Serializable
 data class ExportedBridgeConfig(
+    val platform: String = BridgePlatform.FACEBOOK.id,
     val fbUrl: String,
     val fbPageId: String? = null,
     val fbName: String,
@@ -238,13 +239,17 @@ object FacebookBridgeBackupCrypto {
     }
 
     /** Builds a clean default filename for Android's SAF save picker. */
-    fun suggestedFileName(fbName: String): String {
-        val slug = fbName.lowercase()
+    fun suggestedFileName(name: String, platform: BridgePlatform = BridgePlatform.FACEBOOK): String {
+        val slug = name.lowercase()
             .replace(Regex("""[^a-z0-9]+"""), "-")
             .trim('-')
             .take(28)
             .ifBlank { "account" }
-        return "tpost-bridge-$slug.$FILE_EXTENSION"
+        return if (platform == BridgePlatform.FACEBOOK) {
+            "tpost-bridge-$slug.$FILE_EXTENSION"
+        } else {
+            "tpost-bridge-${platform.shortTag.lowercase()}-$slug.$FILE_EXTENSION"
+        }
     }
 
     private fun validatePayload(payload: FacebookBridgeBackupPayload) {

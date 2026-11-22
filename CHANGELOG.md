@@ -6,6 +6,39 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-11-21
+
+### Added — Scheduled Notes, Dead Man's Switch & Media Blossom Link Import
+
+- **Scheduled Notes** (`Tools → scheduled notes`):
+  - Full note writer modeled on upstream T-Bone's Write tab with Blossom server
+    selector chips and all upload options (images, video, audio + original audio
+    toggle, arbitrary files, media library insert, `#hashtags`, NIP-36 content
+    warnings, NIP-88 polls, and note preview).
+  - Native calendar date picker, clock time picker, and quick schedule presets
+    (`+15m`, `+1h`, `+6h`, `tomorrow 9am`, `+7 days`).
+  - Notes remain stored locally in Room (database v22, migration 21→22) until
+    the exact scheduled timestamp arrives, then `AlarmManager` + foreground
+    service signs and publishes them automatically over your account's relays
+    (with Tor/Orbot support).
+- **Dead Man's Switch** (`Tools → dead man's switch`):
+  - Shares the same scheduled-note composer and `AlarmManager` publishing engine.
+  - Configurable inactivity timeout (`12h`, `24h`, `3 days`, `7 days`,
+    `14 days`, `30 days`, or custom hours). Every App Lock unlock automatically
+    resets the countdown; failing to unlock before expiry publishes all armed
+    notes automatically.
+  - Requires an App Lock PIN — displays an explainer with a direct shortcut to
+    PIN setup when App Lock is not yet enabled.
+  - **Stealth mode with secondary PIN**: set a separate 4-digit stealth PIN
+    (distinct from both unlock and duress PINs) and hide Dead Man's Switch
+    completely from the Tools tab. Entering the stealth PIN on the App Lock
+    keypad unlocks T-Post directly into Dead Man's Switch.
+- **Media tab — Add Blossom Link**:
+  - New **Add Blossom link** option inside the MEDIA `+` panel lets you paste
+    any existing Blossom URL (with optional custom name and automatic HTTP HEAD
+    metadata lookup for MIME type & file size) and track it directly in your
+    MEDIA gallery without re-uploading bytes.
+
 ## [0.5.0] — 2026-11-21
 
 ### Added — Unified Social Bridges (Open Social Pack)

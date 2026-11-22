@@ -73,6 +73,28 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name=".schedule.ScheduledNotePublishService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".schedule.ScheduledNoteAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="social.tpost.SCHEDULED_NOTE_ALARM" />
+                <action android:name="social.tpost.DMS_DEADLINE_ALARM" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

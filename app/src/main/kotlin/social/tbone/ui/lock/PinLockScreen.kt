@@ -62,6 +62,13 @@ fun PinLockScreen(
                 viewModel.wipeData()
                 return@launch
             }
+            // Secondary stealth PIN: unlocks the app and routes directly into
+            // the (optionally hidden) Dead Man's Switch tool.
+            if (viewModel.isDmsPin(pin)) {
+                viewModel.unlockToDeadManSwitch()
+                onUnlocked()
+                return@launch
+            }
             val ok = viewModel.verifyPin(pin)
             if (ok) {
                 viewModel.unlock()

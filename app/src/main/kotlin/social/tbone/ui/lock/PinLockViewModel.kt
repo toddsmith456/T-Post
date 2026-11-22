@@ -25,8 +25,16 @@ class PinLockViewModel @Inject constructor(
      */
     suspend fun isDuressPin(input: String): Boolean = lockManager.isDuressPin(input)
 
+    /**
+     * True when the entered pin is the secondary stealth Dead Man's Switch PIN
+     * (unlocks the app and routes directly into the Dead Man's Switch tool).
+     */
+    suspend fun isDmsPin(input: String): Boolean = lockManager.isDmsPin(input)
+
     /** Completely wipes the app's data and restarts into onboarding. */
     fun wipeData() = dataWiper.wipeAndRestart()
 
     fun unlock() = lockManager.unlock()
+
+    fun unlockToDeadManSwitch() = lockManager.unlockToDeadManSwitch()
 }

@@ -48,6 +48,7 @@ object DatabaseModule {
                 AppDatabase.MIGRATION_18_19,
                 AppDatabase.MIGRATION_19_20,
                 AppDatabase.MIGRATION_20_21,
+                AppDatabase.MIGRATION_21_22,
             )
             .build()
 
@@ -92,4 +93,7 @@ object DatabaseModule {
 
     @Provides
     fun provideFacebookBridgeDao(db: AppDatabase): social.tbone.db.FacebookBridgeDao = db.facebookBridgeDao()
+
+    @Provides
+    fun provideScheduledNoteDao(db: AppDatabase): social.tbone.db.ScheduledNoteDao = db.scheduledNoteDao()
 }

@@ -42,6 +42,8 @@ data class MediaUiState(
     val batchSize: Int = 0,
     /** Row currently being deleted on its server. */
     val deletingId: Long? = null,
+    /** True while probing & adding an external Blossom URL. */
+    val addingLink: Boolean = false,
     /** Transient banner text (copy confirmations, upload results, errors). */
     val message: String? = null,
     val messageIsError: Boolean = false,
@@ -200,6 +202,34 @@ class MediaGalleryViewModel @Inject constructor(
                     message = message.ifBlank { null },
                     messageIsError = failures.isNotEmpty(),
                 )
+            }
+        }
+    }
+
+    /** Adds an existing Blossom URL directly to the user's MEDIA gallery. */
+    fun addBlossomLink(rawUrl: String, customName: String?, onAdded: () -> Unit) {
+        if (_uiState.value.addingLink) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(addingLink = true, message = null, messageIsError = false) }
+            runCatching {
+                library.addExternalLink(rawUrl, customName)
+            }.onSuccess { blob ->
+                _uiState.update {
+                    it.copy(
+                        addingLink = false,
+                        message = "added ${blob.name} · ${hostOf(blob)}",
+                        messageIsError = false,
+                    )
+                }
+                onAdded()
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        addingLink = false,
+                        message = error.message ?: "could not add Blossom link",
+                        messageIsError = true,
+                    )
+                }
             }
         }
     }

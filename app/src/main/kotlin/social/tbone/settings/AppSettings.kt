@@ -153,6 +153,15 @@ class AppSettings @Inject constructor(
         private val NOTEPAD_FRONT_ENABLED = booleanPreferencesKey("notepad_front_enabled")
         private val NOTEPAD_FRONT_DISCLAIMER_SHOWN = booleanPreferencesKey("notepad_front_disclaimer_shown")
 
+        // ── Dead Man's Switch ───────────────────────────────────────────────────
+        private val DMS_ENABLED = booleanPreferencesKey("dms_enabled")
+        private val DMS_INTERVAL_HOURS = intPreferencesKey("dms_interval_hours")
+        private val DMS_LAST_CHECKIN_MILLIS = longPreferencesKey("dms_last_checkin_millis")
+        private val DMS_DEADLINE_MILLIS = longPreferencesKey("dms_deadline_millis")
+        private val DMS_HIDDEN = booleanPreferencesKey("dms_hidden")
+        private val DMS_PIN_ENABLED = booleanPreferencesKey("dms_pin_enabled")
+        private val DMS_PIN_HASH = stringPreferencesKey("dms_pin_hash")
+
         /**
          * The default Blossom pool — public, widely mirrored servers that accept
          * open uploads. Seeded into every install and merged once into installs
@@ -304,6 +313,25 @@ class AppSettings @Inject constructor(
 
     private val _toolboxDuressPinEnabled = MutableStateFlow(false)
     val toolboxDuressPinEnabled = _toolboxDuressPinEnabled.asStateFlow()
+
+    // Dead Man's Switch state
+    private val _dmsEnabled = MutableStateFlow(false)
+    val dmsEnabled = _dmsEnabled.asStateFlow()
+
+    private val _dmsIntervalHours = MutableStateFlow(72)
+    val dmsIntervalHours = _dmsIntervalHours.asStateFlow()
+
+    private val _dmsLastCheckInMillis = MutableStateFlow(0L)
+    val dmsLastCheckInMillis = _dmsLastCheckInMillis.asStateFlow()
+
+    private val _dmsDeadlineMillis = MutableStateFlow(0L)
+    val dmsDeadlineMillis = _dmsDeadlineMillis.asStateFlow()
+
+    private val _dmsHidden = MutableStateFlow(false)
+    val dmsHidden = _dmsHidden.asStateFlow()
+
+    private val _dmsPinEnabled = MutableStateFlow(false)
+    val dmsPinEnabled = _dmsPinEnabled.asStateFlow()
 
     /** Ordered list of tool ids in the toolbox. */
     private val _toolboxToolOrder = MutableStateFlow<List<String>>(emptyList())
@@ -494,6 +522,12 @@ class AppSettings @Inject constructor(
                 _followersDisclaimerShown.value = prefs[FOLLOWERS_DISCLAIMER_SHOWN] ?: false
                 _notepadFrontEnabled.value = prefs[NOTEPAD_FRONT_ENABLED] ?: false
                 _notepadFrontDisclaimerShown.value = prefs[NOTEPAD_FRONT_DISCLAIMER_SHOWN] ?: false
+                _dmsEnabled.value = prefs[DMS_ENABLED] ?: false
+                _dmsIntervalHours.value = (prefs[DMS_INTERVAL_HOURS] ?: 72).coerceIn(1, 24 * 365)
+                _dmsLastCheckInMillis.value = prefs[DMS_LAST_CHECKIN_MILLIS] ?: 0L
+                _dmsDeadlineMillis.value = prefs[DMS_DEADLINE_MILLIS] ?: 0L
+                _dmsHidden.value = prefs[DMS_HIDDEN] ?: false
+                _dmsPinEnabled.value = prefs[DMS_PIN_ENABLED] ?: false
                 _parentalPinEnabled.value = prefs[PARENTAL_PIN_ENABLED] ?: false
                 _multiReactionsEnabled.value = prefs[MULTI_REACTIONS_ENABLED] ?: false
                 _reactionEmojis.value = prefs[REACTION_EMOJIS]
@@ -1108,6 +1142,48 @@ class AppSettings @Inject constructor(
             prefs[GLOBAL_RELAYS] = GLOBAL_RELAY_DEFAULTS
             prefs[GLOBAL_ACTIVE_RELAYS] = GLOBAL_RELAY_DEFAULTS
         }
+    }
+
+    // ── Dead Man's Switch ────────────────────────────────────────────────────
+
+    suspend fun getDmsEnabled(): Boolean = dataStore.data.first()[DMS_ENABLED] ?: false
+    suspend fun getDmsIntervalHours(): Int = (dataStore.data.first()[DMS_INTERVAL_HOURS] ?: 72).coerceIn(1, 24 * 365)
+    suspend fun getDmsDeadlineMillis(): Long = dataStore.data.first()[DMS_DEADLINE_MILLIS] ?: 0L
+    suspend fun getDmsPinEnabled(): Boolean = dataStore.data.first()[DMS_PIN_ENABLED] ?: false
+    suspend fun getDmsPinHash(): String? = dataStore.data.first()[DMS_PIN_HASH]
+
+    suspend fun setDmsEnabled(enabled: Boolean) {
+        _dmsEnabled.value = enabled
+        dataStore.edit { it[DMS_ENABLED] = enabled }
+    }
+
+    suspend fun setDmsIntervalHours(hours: Int) {
+        val clamped = hours.coerceIn(1, 24 * 365)
+        _dmsIntervalHours.value = clamped
+        dataStore.edit { it[DMS_INTERVAL_HOURS] = clamped }
+    }
+
+    suspend fun setDmsCheckIn(lastCheckInMillis: Long, deadlineMillis: Long) {
+        _dmsLastCheckInMillis.value = lastCheckInMillis
+        _dmsDeadlineMillis.value = deadlineMillis
+        dataStore.edit {
+            it[DMS_LAST_CHECKIN_MILLIS] = lastCheckInMillis
+            it[DMS_DEADLINE_MILLIS] = deadlineMillis
+        }
+    }
+
+    suspend fun setDmsHidden(hidden: Boolean) {
+        _dmsHidden.value = hidden
+        dataStore.edit { it[DMS_HIDDEN] = hidden }
+    }
+
+    suspend fun setDmsPinEnabled(enabled: Boolean) {
+        _dmsPinEnabled.value = enabled
+        dataStore.edit { it[DMS_PIN_ENABLED] = enabled }
+    }
+
+    suspend fun setDmsPinHash(hash: String) {
+        dataStore.edit { it[DMS_PIN_HASH] = hash }
     }
 
 }

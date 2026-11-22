@@ -33,11 +33,15 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.ViewList
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +93,7 @@ fun MediaGalleryScreen(
     val context = LocalContext.current
 
     var showUploadPanel by remember { mutableStateOf(false) }
+    var showAddLinkDialog by remember { mutableStateOf(false) }
     var pendingKind by remember { mutableStateOf<UploadKind?>(null) }
     var deleteTarget by remember { mutableStateOf<BlossomBlobEntity?>(null) }
     var imagePreview by remember { mutableStateOf<String?>(null) }
@@ -206,11 +211,27 @@ fun MediaGalleryScreen(
                 pendingKind = kind
                 picker.launch(kind.pickerMimes)
             },
+            onAddBlossomLink = {
+                showUploadPanel = false
+                showAddLinkDialog = true
+            },
             onManageServers = {
                 showUploadPanel = false
                 onOpenBlossomSettings()
             },
             onDismiss = { showUploadPanel = false },
+        )
+    }
+
+    if (showAddLinkDialog) {
+        AddBlossomLinkDialog(
+            adding = state.addingLink,
+            onDismiss = { if (!state.addingLink) showAddLinkDialog = false },
+            onAdd = { url, name ->
+                viewModel.addBlossomLink(url, name) {
+                    showAddLinkDialog = false
+                }
+            },
         )
     }
 
@@ -768,6 +789,97 @@ private fun UploadProgressPill(
             style = BonyType.meta.copy(color = BonyColors.TextDim),
         )
     }
+}
+
+@Composable
+private fun AddBlossomLinkDialog(
+    adding: Boolean,
+    onDismiss: () -> Unit,
+    onAdd: (url: String, customName: String?) -> Unit,
+) {
+    val context = LocalContext.current
+    var urlInput by remember { mutableStateOf("") }
+    var nameInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "add blossom link",
+                style = BonyType.body.copy(color = BonyColors.Text),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Paste an existing Blossom URL to track it as a file in your media library.",
+                    style = BonyType.meta.copy(color = BonyColors.TextMute),
+                )
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    enabled = !adding,
+                    singleLine = true,
+                    label = { Text("Blossom URL") },
+                    placeholder = { Text("https://blossom.primal.net/<sha256>.jpg") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = "paste from clipboard",
+                        style = BonyType.caption.copy(color = BonyColors.Accent),
+                        modifier = Modifier
+                            .clickable(enabled = !adding) {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                    as? android.content.ClipboardManager
+                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                if (!clip.isNullOrBlank()) urlInput = clip
+                            }
+                            .padding(vertical = 2.dp),
+                    )
+                }
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    enabled = !adding,
+                    singleLine = true,
+                    label = { Text("File name (optional)") },
+                    placeholder = { Text("Leave blank to infer from URL") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (adding) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = BonyColors.Accent,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "checking link metadata…",
+                            style = BonyType.caption.copy(color = BonyColors.TextMute),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !adding && urlInput.isNotBlank(),
+                onClick = { onAdd(urlInput, nameInput.trim().takeIf { it.isNotEmpty() }) },
+            ) {
+                Text("add", color = BonyColors.Accent)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !adding, onClick = onDismiss) {
+                Text("cancel", color = BonyColors.TextMute)
+            }
+        },
+    )
 }
 
 @Composable

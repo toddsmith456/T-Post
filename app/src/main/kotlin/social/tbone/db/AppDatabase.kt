@@ -24,8 +24,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BlossomBlobEntity::class,
         FacebookBridgeEntity::class,
         FacebookBridgedPostEntity::class,
+        ScheduledNoteEntity::class,
     ],
-    version = 21,
+    version = 22,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -42,6 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun decoyNoteAttachmentDao(): DecoyNoteAttachmentDao
     abstract fun blossomBlobDao(): BlossomBlobDao
     abstract fun facebookBridgeDao(): FacebookBridgeDao
+    abstract fun scheduledNoteDao(): ScheduledNoteDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -354,6 +356,39 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "ALTER TABLE fb_bridges ADD COLUMN platform TEXT NOT NULL DEFAULT 'FACEBOOK'"
+                )
+            }
+        }
+
+        /**
+         * v22 — Scheduled Notes & Dead Man's Switch shared queue table.
+         */
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `scheduled_notes` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`mode` TEXT NOT NULL, " +
+                        "`accountPubkey` TEXT NOT NULL, " +
+                        "`content` TEXT NOT NULL, " +
+                        "`tagsJson` TEXT NOT NULL, " +
+                        "`eventKind` INTEGER NOT NULL, " +
+                        "`blossomServer` TEXT, " +
+                        "`scheduledAtMillis` INTEGER NOT NULL, " +
+                        "`status` TEXT NOT NULL, " +
+                        "`publishedEventId` TEXT, " +
+                        "`publishedAtMillis` INTEGER, " +
+                        "`lastError` TEXT, " +
+                        "`createdAtMillis` INTEGER NOT NULL, " +
+                        "`updatedAtMillis` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_scheduled_notes_mode_status_scheduledAtMillis` " +
+                        "ON `scheduled_notes` (`mode`, `status`, `scheduledAtMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_scheduled_notes_accountPubkey` " +
+                        "ON `scheduled_notes` (`accountPubkey`)"
                 )
             }
         }

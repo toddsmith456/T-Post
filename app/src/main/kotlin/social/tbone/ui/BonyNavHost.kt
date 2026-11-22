@@ -56,7 +56,11 @@ import social.tbone.ui.settings.ScreenTimeSettingsScreen
 import social.tbone.ui.settings.SettingsScreen
 import social.tbone.ui.theme.BonyColors
 import social.tbone.ui.theme.ThemeViewModel
+import social.tbone.db.ScheduledNoteEntity
+import social.tbone.ui.tools.DeadManSwitchScreen
 import social.tbone.ui.tools.FacebookBridgeScreen
+import social.tbone.ui.tools.ScheduledNoteComposerScreen
+import social.tbone.ui.tools.ScheduledNotesScreen
 import social.tbone.ui.tools.ToolsScreen
 import javax.inject.Inject
 
@@ -64,6 +68,9 @@ private const val ROUTE_ONBOARDING        = "onboarding"
 private const val ROUTE_MEDIA             = "media"
 private const val ROUTE_TOOLS             = "tools"
 private const val ROUTE_FACEBOOK_BRIDGE   = "facebook_bridge"
+private const val ROUTE_SCHEDULED_NOTES   = "scheduled_notes"
+private const val ROUTE_DEAD_MAN_SWITCH   = "dead_man_switch"
+private const val ROUTE_SCHEDULE_COMPOSER = "schedule_composer?mode={mode}&editId={editId}"
 private const val ROUTE_SETTINGS          = "settings"
 private const val ROUTE_CONTENT_FILTERS   = "content_filters"
 private const val ROUTE_SCREEN_TIME       = "screen_time_settings"
@@ -71,7 +78,7 @@ private const val ROUTE_BLOSSOM           = "blossom_settings"
 private const val ROUTE_PROFILE_EDIT      = "profile_edit"
 private const val ROUTE_ADD_ACCOUNT       = "add_account"
 private const val ROUTE_ACCOUNT_MANAGEMENT = "account_management"
-private const val ROUTE_PIN_SETUP         = "pin_setup?duress={duress}"
+private const val ROUTE_PIN_SETUP         = "pin_setup?duress={duress}&dmsStealth={dmsStealth}"
 
 // ── Decoy Notepad routes (stealth front) ─────────────────────────────────────
 private const val ROUTE_DECOY_NOTES            = "decoy_notes"
@@ -101,6 +108,7 @@ fun BonyNavHost() {
     val uiDeclutter by chromeSettings.uiDeclutterEnabled.collectAsStateWithLifecycle()
     val startupState by viewModel.startupState.collectAsStateWithLifecycle()
     val isLocked by lockViewModel.isLocked.collectAsStateWithLifecycle()
+    val pendingOpenDms by lockViewModel.pendingOpenDms.collectAsStateWithLifecycle()
     val imageLoadMode by mediaSettings.imageLoadMode.collectAsStateWithLifecycle()
     val videoQuality by mediaSettings.videoQuality.collectAsStateWithLifecycle()
     val videoPlaybackMode by mediaSettings.videoPlaybackMode.collectAsStateWithLifecycle()
@@ -118,7 +126,7 @@ fun BonyNavHost() {
     // Locked: draw ONLY the lock screen — the writer is never composed, so a
     // returning user can never see a flash of the previous screen.
     if (isLocked) {
-        PinLockScreen(onUnlocked = { lockViewModel.unlock() })
+        PinLockScreen(onUnlocked = { /* unlock handled in PinLockViewModel */ })
         return
     }
 
@@ -129,7 +137,8 @@ fun BonyNavHost() {
             }
         }
         is StartupState.Ready -> {
-            val start = if ((startupState as StartupState.Ready).hasAccount) ROUTE_MEDIA else ROUTE_ONBOARDING
+            val ready = startupState as StartupState.Ready
+            val start = if (ready.hasAccount) ROUTE_MEDIA else ROUTE_ONBOARDING
 
             CompositionLocalProvider(
                 LocalUiDeclutter provides uiDeclutter,
@@ -163,11 +172,58 @@ fun BonyNavHost() {
                         WithBottomBar(current = BottomTab.TOOLS, navController = navController) {
                             ToolsScreen(
                                 onOpenFacebookBridge = { navController.navigate(ROUTE_FACEBOOK_BRIDGE) },
+                                onOpenScheduledNotes = { navController.navigate(ROUTE_SCHEDULED_NOTES) },
+                                onOpenDeadManSwitch = { navController.navigate(ROUTE_DEAD_MAN_SWITCH) },
                             )
                         }
                     }
                     composable(ROUTE_FACEBOOK_BRIDGE) {
                         FacebookBridgeScreen(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(ROUTE_SCHEDULED_NOTES) {
+                        ScheduledNotesScreen(
+                            onBack = { navController.popBackStack() },
+                            onComposeNew = {
+                                navController.navigate("schedule_composer?mode=${ScheduledNoteEntity.MODE_SCHEDULED}&editId=-1")
+                            },
+                            onEditNote = { id ->
+                                navController.navigate("schedule_composer?mode=${ScheduledNoteEntity.MODE_SCHEDULED}&editId=$id")
+                            },
+                        )
+                    }
+                    composable(ROUTE_DEAD_MAN_SWITCH) {
+                        DeadManSwitchScreen(
+                            onBack = { navController.popBackStack() },
+                            onSetupAppPin = { navController.navigate("pin_setup?duress=false&dmsStealth=false") },
+                            onSetupStealthPin = { navController.navigate("pin_setup?duress=false&dmsStealth=true") },
+                            onComposeNewNote = {
+                                navController.navigate("schedule_composer?mode=${ScheduledNoteEntity.MODE_DEAD_MAN_SWITCH}&editId=-1")
+                            },
+                            onEditNote = { id ->
+                                navController.navigate("schedule_composer?mode=${ScheduledNoteEntity.MODE_DEAD_MAN_SWITCH}&editId=$id")
+                            },
+                        )
+                    }
+                    composable(
+                        ROUTE_SCHEDULE_COMPOSER,
+                        arguments = listOf(
+                            navArgument("mode") {
+                                type = NavType.StringType
+                                defaultValue = ScheduledNoteEntity.MODE_SCHEDULED
+                            },
+                            navArgument("editId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            },
+                        ),
+                    ) { entry ->
+                        val mode = entry.arguments?.getString("mode") ?: ScheduledNoteEntity.MODE_SCHEDULED
+                        val editId = entry.arguments?.getLong("editId")?.takeIf { it > 0L }
+                        ScheduledNoteComposerScreen(
+                            mode = mode,
+                            editNoteId = editId,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -180,8 +236,8 @@ fun BonyNavHost() {
                                 onContentFilters = { navController.navigate(ROUTE_CONTENT_FILTERS) },
                                 onBlossom = { navController.navigate(ROUTE_BLOSSOM) },
                                 onProfileEdit = { navController.navigate(ROUTE_PROFILE_EDIT) },
-                                onPinSetup = { navController.navigate("pin_setup?duress=false") },
-                                onDuressPinSetup = { navController.navigate("pin_setup?duress=true") },
+                                onPinSetup = { navController.navigate("pin_setup?duress=false&dmsStealth=false") },
+                                onDuressPinSetup = { navController.navigate("pin_setup?duress=true&dmsStealth=false") },
                             )
                         }
                     }
@@ -189,14 +245,17 @@ fun BonyNavHost() {
                         ROUTE_PIN_SETUP,
                         arguments = listOf(
                             navArgument("duress") { type = NavType.BoolType; defaultValue = false },
+                            navArgument("dmsStealth") { type = NavType.BoolType; defaultValue = false },
                         ),
                     ) { entry ->
                         val duress = entry.arguments?.getBoolean("duress") ?: false
+                        val dmsStealth = entry.arguments?.getBoolean("dmsStealth") ?: false
                         // Full screen: a PIN is entered without the bottom bar.
                         PinSetupScreen(
                             onDone = { navController.popBackStack() },
                             onBack = { navController.popBackStack() },
                             isDuress = duress,
+                            isDmsStealth = dmsStealth,
                         )
                     }
                     composable(ROUTE_CONTENT_FILTERS) {
@@ -228,6 +287,16 @@ fun BonyNavHost() {
                                 }
                             }
                         )
+                    }
+                }
+
+                // Stealth PIN route: runs after NavHost has attached its graph.
+                LaunchedEffect(pendingOpenDms, ready.hasAccount) {
+                    if (pendingOpenDms && ready.hasAccount) {
+                        lockViewModel.consumePendingOpenDms()
+                        navController.navigate(ROUTE_DEAD_MAN_SWITCH) {
+                            launchSingleTop = true
+                        }
                     }
                 }
             }
@@ -429,5 +498,7 @@ class LockViewModel @Inject constructor(
     private val lockManager: AppLockManager,
 ) : ViewModel() {
     val isLocked: StateFlow<Boolean> = lockManager.isLocked
+    val pendingOpenDms: StateFlow<Boolean> = lockManager.pendingOpenDms
     fun unlock() = lockManager.unlock()
+    fun consumePendingOpenDms() = lockManager.consumePendingOpenDms()
 }

@@ -37,6 +37,7 @@ fun PinSetupScreen(
     onDone: () -> Unit,
     onBack: () -> Unit,
     isDuress: Boolean = false,
+    isDmsStealth: Boolean = false,
     /** Optional toolbox override; otherwise the app-wide keypad preference is used. */
     scrambleKeypad: Boolean? = null,
     /** Optional override — when set, called with the confirmed PIN instead of the app-lock path. */
@@ -57,10 +58,19 @@ fun PinSetupScreen(
 
     val currentPin = if (isConfirmStep) confirmPin else firstPin
     val label = when {
-        isError && isDuress -> "duress pin can't match your unlock pin — try again"
+        isError && isDmsStealth -> "stealth pin can't match unlock or duress pin — try again"
+        isError && isDuress -> "duress pin can't match your unlock or stealth pin — try again"
         isError -> "pins don't match — try again"
-        isConfirmStep -> if (isDuress) "confirm duress pin" else "confirm PIN"
-        else -> if (isDuress) "enter duress pin" else "enter new PIN"
+        isConfirmStep -> when {
+            isDmsStealth -> "confirm stealth pin"
+            isDuress -> "confirm duress pin"
+            else -> "confirm PIN"
+        }
+        else -> when {
+            isDmsStealth -> "enter stealth pin for dead man's switch"
+            isDuress -> "enter duress pin"
+            else -> "enter new PIN"
+        }
     }
     val labelColor = if (isError) BonyColors.Danger else BonyColors.TextMute
 
@@ -74,6 +84,17 @@ fun PinSetupScreen(
                     if (onSave != null) {
                         onSave(firstPin)
                         onDone()
+                    } else if (isDmsStealth) {
+                        val ok = viewModel.setDmsPin(firstPin)
+                        if (ok) {
+                            onDone()
+                        } else {
+                            isError = true
+                            firstPin = ""
+                            confirmPin = ""
+                            isConfirmStep = false
+                            keypadAttempt++
+                        }
                     } else if (isDuress) {
                         // Guard: duress pin must differ from the unlock PIN,
                         // otherwise every unlock would wipe the app.
@@ -129,7 +150,11 @@ fun PinSetupScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                text = if (isDuress) "duress pin" else "app lock",
+                text = when {
+                    isDmsStealth -> "stealth pin"
+                    isDuress -> "duress pin"
+                    else -> "app lock"
+                },
                 style = BonyType.body.copy(color = BonyColors.Text),
             )
             Spacer(Modifier.height(4.dp))

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,6 +48,7 @@ fun MediaUploadPanel(
     uploading: Boolean,
     onSelectServer: (String?) -> Unit,
     onPickKind: (UploadKind) -> Unit,
+    onAddBlossomLink: () -> Unit,
     onManageServers: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -104,6 +106,44 @@ fun MediaUploadPanel(
                 )
                 Spacer(Modifier.height(6.dp))
             }
+
+            // Existing Blossom URL — register in gallery without re-uploading bytes.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .appBorder(1.dp, BonyColors.AccentDim)
+                    .background(BonyColors.SurfaceAlt)
+                    .clickable(enabled = !uploading) { onAddBlossomLink() }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Link,
+                    contentDescription = null,
+                    tint = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Add Blossom link",
+                        style = BonyType.tag.copy(
+                            color = if (!uploading) BonyColors.Text else BonyColors.TextMute,
+                        ),
+                    )
+                    Text(
+                        text = "Save an existing Blossom URL into your media gallery",
+                        style = BonyType.metaDim.copy(color = BonyColors.TextMute),
+                    )
+                }
+                Text(
+                    text = "→",
+                    style = BonyType.body.copy(
+                        color = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
 
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.HourglassBottom
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,6 +42,8 @@ import social.tbone.ui.theme.appBorder
 @Composable
 fun ToolsScreen(
     onOpenFacebookBridge: () -> Unit,
+    onOpenScheduledNotes: () -> Unit,
+    onOpenDeadManSwitch: () -> Unit,
     viewModel: ToolsViewModel = hiltViewModel(),
 ) {
     val summary by viewModel.summary.collectAsStateWithLifecycle()
@@ -53,6 +57,23 @@ fun ToolsScreen(
         }
         else -> "${summary.totalBridges} paused · tap to manage"
     }
+
+    val scheduledSubtitle = when {
+        summary.pendingScheduledNotes == 0 -> "write notes with media & publish at a set date and time"
+        summary.pendingScheduledNotes == 1 -> "1 note queued · alarm armed"
+        else -> "${summary.pendingScheduledNotes} notes queued · alarms armed"
+    }
+
+    val dmsSubtitle = when {
+        summary.dmsEnabled -> "armed · ${summary.dmsPendingNotes} note${if (summary.dmsPendingNotes == 1) "" else "s"} queued"
+        summary.dmsPendingNotes > 0 -> "${summary.dmsPendingNotes} queued · disarmed"
+        else -> "auto-publish notes if you don't unlock T-Post in time"
+    }
+
+    // Never leak Dead Man's Switch active count when stealth-hidden.
+    val visibleActiveCount = summary.activeBridges +
+        (if (summary.pendingScheduledNotes > 0) 1 else 0) +
+        (if (!summary.dmsHidden && summary.dmsEnabled) 1 else 0)
 
     Column(
         modifier = Modifier
@@ -73,9 +94,9 @@ fun ToolsScreen(
                 style = BonyType.body.copy(color = BonyColors.Text),
                 modifier = Modifier.weight(1f),
             )
-            if (summary.activeBridges > 0) {
+            if (visibleActiveCount > 0) {
                 Text(
-                    text = "${summary.activeBridges} running",
+                    text = "$visibleActiveCount running",
                     style = BonyType.caption.copy(color = BonyColors.Accent),
                 )
             }
@@ -96,6 +117,42 @@ fun ToolsScreen(
             hasBadge = summary.activeBridges > 0,
             onClick = onOpenFacebookBridge,
         )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .height(1.dp)
+                .background(BonyColors.Rule),
+        )
+
+        ToolRow(
+            icon = Icons.Outlined.Schedule,
+            title = "scheduled notes",
+            subtitle = scheduledSubtitle,
+            hasBadge = summary.pendingScheduledNotes > 0,
+            onClick = onOpenScheduledNotes,
+        )
+
+        // Stealth: when hidden via secondary PIN, Dead Man's Switch is
+        // completely absent from the Tools list.
+        if (!summary.dmsHidden) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .height(1.dp)
+                    .background(BonyColors.Rule),
+            )
+
+            ToolRow(
+                icon = Icons.Outlined.HourglassBottom,
+                title = "dead man's switch",
+                subtitle = dmsSubtitle,
+                hasBadge = summary.dmsEnabled,
+                onClick = onOpenDeadManSwitch,
+            )
+        }
 
         Box(
             modifier = Modifier

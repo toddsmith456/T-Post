@@ -20,6 +20,9 @@ interface BlossomBlobDao {
     @Query("SELECT * FROM blossom_blobs ORDER BY createdAt DESC")
     suspend fun all(): List<BlossomBlobEntity>
 
+    @Query("SELECT * FROM blossom_blobs WHERE accountPubkey = :pubkey AND url = :url LIMIT 1")
+    suspend fun findByUrl(pubkey: String, url: String): BlossomBlobEntity?
+
     @Insert
     suspend fun insert(blob: BlossomBlobEntity): Long
 

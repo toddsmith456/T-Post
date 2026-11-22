@@ -7,6 +7,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -168,6 +169,78 @@ class BlossomLibrary @Inject constructor(
         }
         dao.deleteById(blob.id)
         Timber.i("blossom library: deleted %s from %s", blob.sha256, blob.server)
+    }
+
+    /**
+     * Registers an existing Blossom (or direct media) URL as a tracked file in
+     * the active account's MEDIA gallery without re-uploading bytes.
+     *
+     * Performs a lightweight Tor-aware HTTP HEAD request to fill in MIME type
+     * and file size when reachable, falling back gracefully to URL metadata if
+     * the server refuses HEAD or the device is offline.
+     */
+    suspend fun addExternalLink(
+        rawUrl: String,
+        customName: String? = null,
+    ): BlossomBlobEntity = withContext(Dispatchers.IO) {
+        val account = accountRepository.activeAccount.first()
+            ?: error("no active account — add one first")
+
+        val parsed = BlossomLinkParser.parse(rawUrl, customName)
+            ?: throw IllegalArgumentException("enter a valid Blossom URL (e.g. https://blossom.primal.net/<sha256>.jpg)")
+
+        val existing = dao.findByUrl(account.pubkey, parsed.url)
+        if (existing != null) {
+            throw IllegalStateException("this Blossom link is already in your media library")
+        }
+
+        var mime = parsed.guessedMime
+        var extension = parsed.extension
+        var sizeBytes = 0L
+
+        // Best-effort HEAD probe for Content-Type and Content-Length.
+        runCatching {
+            val req = Request.Builder()
+                .url(parsed.url)
+                .head()
+                .build()
+            ImageClientProvider.client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val headerMime = resp.header("Content-Type")?.substringBefore(';')?.trim()
+                    if (!headerMime.isNullOrBlank() && headerMime != "application/octet-stream") {
+                        mime = headerMime
+                        if (extension.isBlank()) {
+                            extension = BlossomLinkParser.extensionFromMime(headerMime)
+                        }
+                    }
+                    val contentLength = resp.header("Content-Length")?.toLongOrNull()
+                    if (contentLength != null && contentLength > 0L) {
+                        sizeBytes = contentLength
+                    }
+                }
+            }
+        }
+
+        val finalName = if (extension.isNotBlank() && !parsed.suggestedName.contains('.')) {
+            "${parsed.suggestedName}.$extension"
+        } else {
+            parsed.suggestedName
+        }
+
+        val blob = BlossomBlobEntity(
+            accountPubkey = account.pubkey,
+            url = parsed.url,
+            server = parsed.server,
+            sha256 = parsed.sha256,
+            name = finalName,
+            mime = FileKinds.mimeFor(mime, finalName),
+            size = sizeBytes,
+            extension = extension,
+            createdAt = System.currentTimeMillis(),
+        )
+        val id = dao.insert(blob)
+        Timber.i("blossom library: added external link %s (%s, %d bytes)", blob.name, blob.mime, blob.size)
+        blob.copy(id = id)
     }
 
     /** Forgets a row locally without contacting the server (the bytes stay). */

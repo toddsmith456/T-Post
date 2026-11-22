@@ -18,4 +18,6 @@ class PinSetupViewModel @Inject constructor(
     suspend fun setPin(pin: String) = lockManager.setPin(pin)
 
     suspend fun setDuressPin(pin: String): Boolean = lockManager.setDuressPin(pin)
+
+    suspend fun setDmsPin(pin: String): Boolean = lockManager.setDmsPin(pin)
 }

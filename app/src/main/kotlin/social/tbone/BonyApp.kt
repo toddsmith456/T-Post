@@ -30,6 +30,7 @@ class BonyApp : Application() {
     @Inject lateinit var appSettings: AppSettings
     @Inject lateinit var applicationScope: CoroutineScope
     @Inject lateinit var facebookBridgeManager: social.tbone.bridge.FacebookBridgeManager
+    @Inject lateinit var scheduledNoteManager: social.tbone.schedule.ScheduledNoteManager
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +70,9 @@ class BonyApp : Application() {
             } catch (_: Exception) { }
             try {
                 facebookBridgeManager.rescheduleAllEnabledBridges()
+            } catch (_: Exception) { }
+            try {
+                scheduledNoteManager.rescheduleAllPending()
             } catch (_: Exception) { }
         }
 

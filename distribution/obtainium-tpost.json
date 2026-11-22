@@ -1,0 +1,21 @@
+{
+  "id": "social.tpost",
+  "url": "https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post",
+  "author": "T-Post Contributors",
+  "name": "T-Post",
+  "preferredApkIndex": 0,
+  "additionalSettings": {
+    "includePrereleases": false,
+    "fallbackToOlderReleases": true,
+    "filterReleaseTitlesByRegEx": "",
+    "filterReleaseNotesByRegEx": "",
+    "apkFilterRegEx": "T-Post-.*-direct-(arm64-v8a|armeabi-v7a|x86_64|universal)-release\\.apk$",
+    "autoApkFilterByArch": true,
+    "appName": "T-Post",
+    "verifyLatestTag": true,
+    "versionExtractionRegEx": "v([0-9]+\\.[0-9]+\\.[0-9]+)",
+    "matchGroupToUse": "1"
+  },
+  "overrideSource": null,
+  "notes": "Import into Obtainium (Settings -> Import/Export -> Import JSON) or point URL at your GitHub mirror release page. Release signing cert SHA-256: 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
+}

@@ -1,3 +1,5 @@
+import com.android.build.api.variant.FilterConfiguration
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.util.Properties
 
 val localProps = Properties()
@@ -14,6 +16,20 @@ val appVersionCode = releaseProps.getProperty("versionCode")?.trim()?.toIntOrNul
     ?: error("version.properties must define a numeric versionCode")
 val appVersionName = releaseProps.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() }
     ?: error("version.properties must define versionName")
+
+// Build-matrix toggles (override via -PenableAbiSplits=false or -PminifyRelease=true):
+//   - enableAbiSplits defaults to true so release builds emit universal + per-ABI APKs
+//     (arm64-v8a, armeabi-v7a, x86_64, x86) with monotonic versionCode offsets.
+//   - minifyRelease defaults to false so 2 GiB local build hosts stay fast and auditable;
+//     pass -PminifyRelease=true (used by CI slim builds) to run R8 + resource shrinking.
+val enableAbiSplits = providers.gradleProperty("enableAbiSplits")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(true)
+    .get()
+val minifyRelease = providers.gradleProperty("minifyRelease")
+    .map { it.equals("true", ignoreCase = true) }
+    .orElse(false)
+    .get()
 
 // Release keystore resolution order (first hit wins):
 //   1. Environment variables (used by GitHub Actions CI):
@@ -62,6 +78,13 @@ android {
     namespace = "social.tbone"
     compileSdk = 34
 
+    // F-Droid / IzzyOnDroid reproducible-build requirement: never embed the
+    // opaque Google Play dependency signing block inside APKs or AABs.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     defaultConfig {
         // FORK IDENTITY — side-by-side with every upstream install.
         applicationId = "social.tpost"
@@ -70,6 +93,33 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("boolean", "IS_BETA", "false")
+        buildConfigField("boolean", "IS_MINIFIED", minifyRelease.toString())
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("String", "DISTRIBUTION", "\"direct\"")
+            buildConfigField("boolean", "ENABLE_SELF_UPDATER", "true")
+        }
+        create("fdroid") {
+            dimension = "distribution"
+            // F-Droid / IzzyOnDroid strict FOSS distribution:
+            // app/src/fdroid/AndroidManifest.xml strips REQUEST_INSTALL_PACKAGES.
+            buildConfigField("String", "DISTRIBUTION", "\"fdroid\"")
+            buildConfigField("boolean", "ENABLE_SELF_UPDATER", "false")
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = enableAbiSplits
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     signingConfigs {
@@ -122,16 +172,20 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
-            // 0.1.0 ships UNMINIFIED: R8+resource shrinking cannot be run
-            // reproducibly on small (2 GiB) build hosts, and an unobfuscated
-            // release is easier for users to audit against the published
-            // source. Upstream's proguard-rules.pro is kept in the repo so a
-            // future minified build can re-enable this trivially:
-            //   isMinifyEnabled = true
-            //   isShrinkResources = true
-            //   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Unminified by default for fast 2 GiB local builds and easy source
+            // auditing; pass -PminifyRelease=true to build the R8-shrunk APK.
+            isMinifyEnabled = minifyRelease
+            isShrinkResources = minifyRelease
+            if (minifyRelease) {
+                proguardFiles(
+                    getDefaultProguardFile("proguard-android-optimize.txt"),
+                    "proguard-rules.pro"
+                )
+            }
+            // Omit VCS metadata from release APKs for reproducible FOSS builds.
+            vcsInfo {
+                include = false
+            }
         }
         create("beta") {
             initWith(getByName("release"))
@@ -173,6 +227,40 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+// Monotonic per-ABI versionCode offsets (Obtainium / F-Droid / Zapstore standard):
+//   universal   = appVersionCode * 10 + 0  (e.g. 70 for versionCode=7)
+//   armeabi-v7a = appVersionCode * 10 + 1  (e.g. 71)
+//   arm64-v8a   = appVersionCode * 10 + 2  (e.g. 72)
+//   x86         = appVersionCode * 10 + 3  (e.g. 73)
+//   x86_64      = appVersionCode * 10 + 4  (e.g. 74)
+// Every future versionCode (N+1)*10+0 strictly exceeds N*10+4, so switching
+// between universal and ABI-specific APKs never hits an Android downgrade error.
+androidComponents {
+    if (enableAbiSplits) {
+        val abiOffsets = mapOf(
+            "armeabi-v7a" to 1,
+            "arm64-v8a" to 2,
+            "x86" to 3,
+            "x86_64" to 4
+        )
+        onVariants { variant ->
+            variant.outputs.forEach { output ->
+                val abiFilter = output.filters.find {
+                    it.filterType == FilterConfiguration.FilterType.ABI
+                }?.identifier
+                val offset = if (abiFilter == null) 0 else (abiOffsets[abiFilter] ?: 0)
+                output.versionCode.set(appVersionCode * 10 + offset)
+            }
+        }
+    }
+}
+
+// Reproducible archive metadata across builds.
+tasks.withType<AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
 
 dependencies {

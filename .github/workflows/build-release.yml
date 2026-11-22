@@ -1,6 +1,10 @@
-name: Release APK
+name: Release APK Matrix
 
-# Push a version tag such as v0.3.53 to build and publish one release APK.
+# Push a version tag such as v0.6.1 to build and publish the complete Android
+# release matrix:
+#   - direct (universal + arm64-v8a + armeabi-v7a + x86_64 + x86)
+#   - fdroid (reproducible FOSS universal, zero REQUEST_INSTALL_PACKAGES)
+#   - optional slim R8-minified universal APK
 # See docs/RELEASE.md.
 
 on:
@@ -18,17 +22,16 @@ jobs:
       - name: Check out tag
         uses: actions/checkout@v4
 
-      - name: Privacy gate (release aborts on failure)
+      - name: Privacy & no-webxdc gates (release aborts on failure)
         run: |
-          chmod +x scripts/privacy-check.sh
+          chmod +x scripts/privacy-check.sh scripts/no-webxdc-check.sh scripts/verify-release-version.sh scripts/build-android-matrix.sh
           ./scripts/privacy-check.sh
+          ./scripts/no-webxdc-check.sh
 
       - name: Release version/tag gate (release aborts on mismatch)
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          chmod +x scripts/verify-release-version.sh
-          ./scripts/verify-release-version.sh
+        run: ./scripts/verify-release-version.sh
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -61,7 +64,25 @@ jobs:
           echo "path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
           echo "present=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build release APK
+      - name: Unit tests across flavors (release aborts on failure)
+        env:
+          GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDirectDebugUnitTest :app:testFdroidDebugUnitTest --stacktrace --no-configuration-cache
+
+      - name: Build and verify Android release APK matrix
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 || '7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7' }}
+          SKIP_LINT: '0'
+          GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
+        run: ./scripts/build-android-matrix.sh dist
+
+      - name: Build optional R8-minified slim universal APK
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -69,80 +90,35 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease --stacktrace --no-configuration-cache --info 2>&1 | tee /tmp/assemble.log; test ${PIPESTATUS[0]} -eq 0
-
-      - name: Verify production signing identity
-        run: |
           set -euo pipefail
-          APK=app/build/outputs/apk/release/app-release.apk
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\1/p' version.properties | head -n 1)"
+          ./gradlew :app:assembleDirectRelease -PminifyRelease=true -PenableAbiSplits=false --stacktrace --no-configuration-cache
+          SLIM_SRC="app/build/outputs/apk/direct/release/app-direct-release.apk"
+          SLIM_DST="dist/T-Post-${VERSION_NAME}-direct-universal-slim-release.apk"
+          cp "$SLIM_SRC" "$SLIM_DST"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$TOOLS" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/release-signature.txt"
-          grep -i 'Signer #1 certificate SHA-256 digest: 0e37601f5716b1476b26a0aed023df97ca8c2ab0c1500cb2d3a7237337f65678' "$RUNNER_TEMP/release-signature.txt"
-          "$(dirname "$TOOLS")/aapt" dump badging "$APK" | grep "package: name='social.tpost'"
-
-      - name: Dump failure log (on failure)
-        if: failure()
-        run: |
-          cat /tmp/assemble.log | tail -n 800 || true
-          grep -n "e: file" /tmp/assemble.log | head -n 80 || true
-          grep -n "FAILURE" /tmp/assemble.log | head || true
-          mkdir -p /tmp/ci-log
-          cp /tmp/assemble.log /tmp/ci-log/build.log || true
-          echo "${{ github.sha }}" > /tmp/ci-log/sha.txt
-          cd /tmp/ci-log
-          git init
-          git config user.email "ci@tbone.local"
-          git config user.name "CI Logger"
-          git add build.log sha.txt
-          git commit -m "CI log for ${{ github.sha }}" || true
-          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:ci-log --force || true
-
-      - name: Unit tests (release aborts on failure)
-        run: |
-          chmod +x gradlew
-          # Blossom upload regression suite + the rest of the unit tests.
-          # The live-network test is opt-in via -DblossomLive=1.
-          ./gradlew :app:testDebugUnitTest --stacktrace
-
-      - name: Dump unit test log (on failure)
-        if: failure()
-        run: |
-          echo "=== unit tests failed — release blocked ==="
-          find app/build/test-results -name "*.xml" | head -n 20 || true
-          cat app/build/test-results/debugUnitTest/*.xml 2>&1 | head -n 300 || true
-          echo "--- reports ---"
-          ls app/build/reports/tests/debugUnitTest/classes/ 2>&1 | head -n 20 || true
-
-      - name: Package release APK and checksum
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -f "$APK" || { echo "missing $APK"; exit 1; }
-          OUT="dist"
-          mkdir -p "$OUT"
-          APK_NAME="T-Post-${TAG}-release.apk"
-          cp "$APK" "$OUT/$APK_NAME"
-          (cd "$OUT" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
-          cat "$OUT/SHA256SUMS.txt"
+          "$TOOLS" verify --verbose --print-certs "$SLIM_DST"
+          (cd dist && sha256sum T-Post-"${VERSION_NAME}"-*.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
 
       - name: Release notes header
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [ "${{ steps.keystore.outputs.present }}" = "true" ]; then
-            SIG="Signed with the repo owner's **release key** (stable update identity)."
-          else
-            SIG="This is the **release build**, signed with the debug key because no KEYSTORE_* secrets are configured. Set up a release key for stable updates — see docs/RELEASE.md."
-          fi
+          VERSION_NAME="${TAG#v}"
           {
             echo "## T-Post ${TAG}"
             echo ""
             echo "- Package: \`social.tpost\` — installs **alongside** the original T-Bone (\`social.tbone\`)."
-            echo "- ${SIG}"
-            echo "- Privacy: no Google services, no tracking — enforced by CI privacy gate."
+            echo "- Signed with the T-Post **release key** (v1 + v2 + v3 verified, GrapheneOS-ready)."
+            echo "- Privacy: no Google services, no tracking, no Play dependency info block — enforced by CI privacy gate."
             echo ""
-            echo "### Files"
-            echo "- \`T-Post-${TAG}-release.apk\` — the release APK (minify enabled)."
+            echo "### Android Build Matrix"
+            echo "- \`T-Post-${VERSION_NAME}-direct-universal-release.apk\` — universal APK (all ABIs, unobfuscated)."
+            echo "- \`T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk\` — modern 64-bit ARM phones (Obtainium / Zapstore default)."
+            echo "- \`T-Post-${VERSION_NAME}-direct-armeabi-v7a-release.apk\` — legacy 32-bit ARM devices."
+            echo "- \`T-Post-${VERSION_NAME}-direct-x86_64-release.apk\` & \`x86\` — Waydroid, ChromeOS, emulators."
+            echo "- \`T-Post-${VERSION_NAME}-fdroid-universal-release.apk\` — reproducible F-Droid / IzzyOnDroid build (strips \`REQUEST_INSTALL_PACKAGES\`)."
+            echo "- \`T-Post-${VERSION_NAME}-direct-universal-slim-release.apk\` — R8-minified smaller APK."
             echo "- \`SHA256SUMS.txt\` — verify with \`sha256sum -c SHA256SUMS.txt\`."
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
@@ -152,7 +128,7 @@ jobs:
         with:
           body_path: ${{ runner.temp }}/notes.md
           files: |
-            dist/T-Post-*-release.apk
+            dist/T-Post-*.apk
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true

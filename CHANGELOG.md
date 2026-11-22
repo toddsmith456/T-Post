@@ -6,6 +6,38 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-11-21
+
+### Added — Android Build Matrix & FOSS Store Readiness (Phase 1)
+
+- **ABI-Split + Universal Release APKs**: Release builds now emit `universal`,
+  `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` APKs with monotonic
+  per-ABI `versionCode` offsets (`*10 + 0..4`) so Obtainium, Zapstore,
+  Waydroid (`x86_64`), and 32-bit Android devices match their exact ABI with
+  guaranteed forward upgrade compatibility.
+- **F-Droid / IzzyOnDroid Reproducible Build Flavor (`fdroid`)**:
+  - New `distribution` flavor dimension (`direct` default + `fdroid`).
+  - `fdroid` removes `REQUEST_INSTALL_PACKAGES` via flavor manifest overlay.
+  - Reproducible FOSS build hygiene: disables Google Play `dependenciesInfo`
+    blocks, omits `vcsInfo`, and enforces deterministic archive ordering and
+    timestamps.
+  - Added `metadata/social.tpost.yml` and Fastlane metadata under
+    `fastlane/metadata/android/en-US/`.
+- **Optional R8 Minified Release (`-PminifyRelease=true`)**: Complete
+  `app/proguard-rules.pro` keep rules for Nostr core, Room, Kotlinx
+  Serialization, BouncyCastle, OkHttp, Media3, and Coil.
+- **ChromeOS / Waydroid / Non-Touch Compatibility**: Declared
+  `android.hardware.touchscreen` as `required="false"` in `AndroidManifest.xml`.
+- **FOSS Distribution Configs & CI Matrix**:
+  - Added `zapstore.yaml` (Zapstore Nostr app store manifest),
+    `distribution/obtainium-tpost.json` (Obtainium import config), and
+    `scripts/build-android-matrix.sh` (full local/CI build + verification).
+  - Updated `.github/workflows/build-release.yml` and `build-beta.yml` to build,
+    verify, and publish the complete Android build matrix (`direct` splits +
+    universal, `fdroid` reproducible universal, and `beta` side-by-side).
+  - Settings screen now displays the active distribution/variant badge alongside
+    the app version.
+
 ## [0.6.0] — 2026-11-21
 
 ### Added — Scheduled Notes, Dead Man's Switch & Media Blossom Link Import

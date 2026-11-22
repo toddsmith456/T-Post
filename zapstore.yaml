@@ -1,0 +1,28 @@
+# Zapstore (https://zapstore.dev) Nostr App Store release manifest
+# Publish signed releases with `zsp publish` using your Nostr release key.
+name: T-Post
+summary: Privacy-first Nostr client with Blossom media, Social Bridges, Scheduled Notes & Dead Man's Switch
+description: |
+  T-Post is an open-source, zero-tracking Nostr client for Android built for privacy,
+  media ownership, and resilient publishing:
+  - Zero Google Play Services, zero Firebase, zero analytics (enforced by CI privacy gate)
+  - Optional Tor routing via Orbot with kill-switch
+  - Blossom media library with direct Blossom link import & EXIF/metadata stripping
+  - Unauthenticated Social Bridges (Facebook, Bluesky, Mastodon, Telegram) with encrypted backups
+  - Scheduled Notes & Dead Man's Switch with App Lock, Duress Wipe PIN & Stealth Secondary PIN
+repository: https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post
+homepage: https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post
+license: GPL-3.0-or-later
+icon: docs/icon/tpost-icon-legacy-512.png
+tags:
+  - nostr
+  - privacy
+  - blossom
+  - social
+  - tor
+  - foss
+assets:
+  - dist/T-Post-*-direct-arm64-v8a-release.apk
+  - dist/T-Post-*-direct-armeabi-v7a-release.apk
+  - dist/T-Post-*-direct-x86_64-release.apk
+  - dist/T-Post-*-direct-universal-release.apk

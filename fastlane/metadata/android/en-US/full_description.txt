@@ -1,0 +1,8 @@
+T-Post is a free, open-source, privacy-first Nostr client for Android with zero Google Play Services, zero Firebase, and zero tracking.
+
+Key Features:
+- Pure FOSS & Privacy Enforced: No analytics, no telemetry, optional Tor routing via Orbot with kill-switch, and automatic metadata/EXIF stripping on media uploads.
+- Blossom Media Library: Upload images, video, audio, and files to your chosen Blossom servers, or import any direct Blossom link straight into your Media tab.
+- Unauthenticated Social Bridges: Mirror public Facebook pages, Bluesky handles, Mastodon accounts, and public Telegram channels directly to Nostr on a background schedule, with password-encrypted `.tpost-bridge` backups.
+- Scheduled Notes & Dead Man's Switch: Compose full Nostr notes and NIP-88 polls to publish automatically at any future date/time, or arm a Dead Man's Switch tied to App Lock inactivity with Stealth Secondary PIN mode.
+- Strong Local Security: App Lock PIN, Duress Wipe PIN, stealth Notepad launcher disguise, and NIP-55 Amber external signer support.

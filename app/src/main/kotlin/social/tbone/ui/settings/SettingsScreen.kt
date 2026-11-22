@@ -1174,7 +1174,15 @@ private fun SettingsDebugSection(viewModel: SettingsViewModel, context: Context,
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text("version  ${social.tbone.BuildConfig.VERSION_NAME} (${social.tbone.BuildConfig.VERSION_CODE})", style = BonyType.meta.copy(color = BonyColors.TextMute))
+        val buildVariantLabel = buildString {
+            append(social.tbone.BuildConfig.DISTRIBUTION)
+            if (social.tbone.BuildConfig.IS_BETA) append("-beta")
+            if (social.tbone.BuildConfig.IS_MINIFIED) append("-slim")
+        }
+        Text(
+            "version  ${social.tbone.BuildConfig.VERSION_NAME} (${social.tbone.BuildConfig.VERSION_CODE}) · $buildVariantLabel",
+            style = BonyType.meta.copy(color = BonyColors.TextMute)
+        )
     }
     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
 

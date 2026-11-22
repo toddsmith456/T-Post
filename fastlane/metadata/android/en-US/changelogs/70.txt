@@ -1,0 +1,5 @@
+Phase 1 Android Build Matrix & FOSS Store Readiness:
+- ABI-split APKs (arm64-v8a, armeabi-v7a, x86_64, x86) plus universal APK with monotonic version codes.
+- Reproducible F-Droid / IzzyOnDroid build flavor (strips Google Play dependency block and REQUEST_INSTALL_PACKAGES).
+- Optional R8 minified release rules and ChromeOS/Waydroid non-touch compatibility.
+- Added F-Droid, Fastlane, Zapstore, and Obtainium distribution metadata.

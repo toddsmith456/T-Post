@@ -1,0 +1,1 @@
+Privacy-first Nostr client with Blossom media, Social Bridges & Scheduled Notes

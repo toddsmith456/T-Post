@@ -4,6 +4,32 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.5] — 2026-11-22
+
+### Fixed — Real Filenames for GitWorkshop.dev / NIP-82 Release Downloads
+
+- **Eliminated `<hash>.bin` browser downloads on GitWorkshop.dev**:
+  - Previously, Blossom servers like `blossom.primal.net` 302-redirected downloads to `r2a.primal.net/.../<sha256>.bin`, causing browsers to save every package as `<hash>.bin` instead of its real filename.
+  - All `v0.7.5` release packages are now mirrored to `files.sovbit.host` (direct HTTP 200, zero redirects), `blossom.primal.net`, and `nostr.download`, and published via a **NIP-5A `kind 15128` nsite manifest** under `https://npub1xs0fk7a2easnz3ky0wayz53tmlvqdk3uvmta42xxw5gxcguhul6qhv7ykz.nsite.lol/releases/v0.7.5/<filename>`.
+  - Every NIP-82 `kind 3063` software asset points its `url` directly to the nsite path (HTTP 200, no redirect, real filename + exact MIME type) so clicking any asset on GitWorkshop.dev downloads with the exact `.apk`, `.deb`, `.rpm`, `.apk.tar.gz`, or `.txt` filename.
+- **Added `.ngit/release.yaml` manifest** for repeatable `ngit release publish` releases across Android, Debian/Ubuntu, Fedora/RHEL, and pure-musl Alpine Linux.
+
+### Packages Included (`v0.7.5`, `versionCode=9`)
+
+- **Android (signed v2+v3, cert SHA-256 `7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7`):**
+  - `T-Post-0.7.5-direct-universal-release.apk` (all ABIs, `social.tpost`, vCode 90)
+  - `T-Post-0.7.5-direct-arm64-v8a-release.apk` (`arm64-v8a`, vCode 92)
+  - `T-Post-0.7.5-direct-armeabi-v7a-release.apk` (`armeabi-v7a`, vCode 91)
+  - `T-Post-0.7.5-direct-x86_64-release.apk` (`x86_64`, vCode 94)
+  - `T-Post-0.7.5-direct-x86-release.apk` (`x86`, vCode 93)
+  - `T-Post-0.7.5-fdroid-universal-release.apk` (F-Droid FOSS, zero `REQUEST_INSTALL_PACKAGES`, vCode 90)
+- **Linux Desktop (Compose Multiplatform):**
+  - `tpost_0.7.5_amd64.deb` / `tpost_0.7.5_arm64.deb` (Debian / Ubuntu)
+  - `tpost-0.7.5-1.x86_64.rpm` / `tpost-0.7.5-1.aarch64.rpm` (Fedora / RHEL / openSUSE)
+- **Alpine Linux (pure-musl JVM, zero native `.so`/Skiko deps):**
+  - `tpost-alpine-0.7.5-r0-x86_64.apk.tar.gz` / `tpost-alpine-0.7.5-r0-aarch64.apk.tar.gz` (install directly: `apk add --allow-untrusted ./tpost-alpine-0.7.5-r0-x86_64.apk.tar.gz`)
+- **Checksums:** `SHA256SUMS.txt`
+
 ## [0.7.0] — 2026-11-21
 
 ### Verified Blossom Downloads & Checksums (`v0.7.0`, `versionCode=8`)

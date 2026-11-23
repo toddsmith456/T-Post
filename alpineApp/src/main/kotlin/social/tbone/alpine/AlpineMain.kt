@@ -10,7 +10,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 
 fun main(args: Array<String>) {
-    val version = TPostAlpineServer::class.java.`package`?.implementationVersion ?: "0.7.0"
+    val version = TPostAlpineServer::class.java.`package`?.implementationVersion ?: "0.7.5"
     var host = "127.0.0.1"
     var port = 8742
     var daemon = false

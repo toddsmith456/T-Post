@@ -16,6 +16,11 @@
   <launchable type="desktop-id">social.tpost.desktop</launchable>
   <url type="homepage">https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post</url>
   <releases>
+    <release version="0.7.5" date="2026-11-22">
+      <description>
+        <p>Direct real-filename NIP-5A nsite release downloads on GitWorkshop.dev (fixing Blossom .bin download filenames), signed Android matrix, and multi-arch Linux/Alpine packages.</p>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-11-21">
       <description>
         <p>Multiplatform release with :shared-core, Compose Multiplatform Desktop GUI, pure-musl Alpine Linux Web/CLI/OpenRC daemon, and multi-arch Linux packaging (.deb, .rpm, Alpine .apk, Flatpak).</p>

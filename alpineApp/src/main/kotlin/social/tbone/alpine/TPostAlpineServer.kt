@@ -26,7 +26,7 @@ class TPostAlpineServer(
     private val bindHost: String = "127.0.0.1",
     private val requestedPort: Int = 8742,
     val storagePaths: DesktopStoragePaths = DesktopStoragePaths(),
-    private val appVersion: String = "0.7.0",
+    private val appVersion: String = "0.7.5",
     val authToken: String = generateToken(),
     passphraseProvider: () -> CharArray = {
         (System.getenv("TPOST_VAULT_PASSPHRASE") ?: "tpost-alpine-local").toCharArray()

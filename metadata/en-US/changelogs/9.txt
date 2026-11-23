@@ -1,0 +1,4 @@
+v0.7.5 — Clean Real-Filename GitWorkshop/NIP-5A Releases & Multi-Platform Parity:
+• Fixed release downloads saving as <hash>.bin on GitWorkshop.dev by publishing release assets through a NIP-5A nsite gateway (nsite.lol) backed by direct-serving Blossom mirrors (files.sovbit.host, blossom.primal.net, nostr.download)
+• Full NIP-82 Software Release (kind 32267 + 30063 + 3063) with exact filenames (.apk, .deb, .rpm, .apk.tar.gz, SHA256SUMS.txt) and zero redirects
+• Includes full Android signed matrix (direct universal/ABIs + F-Droid FOSS + beta), Linux Desktop (.deb/.rpm amd64 & arm64), and pure-musl Alpine Linux (.apk.tar.gz x86_64 & aarch64)

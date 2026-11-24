@@ -4,13 +4,32 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] — 2026-11-22
+
+### Added — DBase-Style Linked Media Downloader → Instant Blossom Upload
+
+- **Fitted directly inside the `MEDIA` tab** (`+` Add button → **Download linked media** on Android; dedicated **Download Linked Media → Blossom** section inside `MEDIA` on Linux Desktop & Alpine Web UI):
+  - Powered by bundled **`yt-dlp` + `FFmpeg`** (`youtubedl-android` 0.18.1, GPL-3.0) on Android and local `yt-dlp`/`ffmpeg` (+ direct HTTP media fallback) on Linux Desktop and Alpine Linux — supporting all **1,750+ websites** supported by DBase Downloader (YouTube, X/Twitter, TikTok, Instagram, Reddit, Twitch, SoundCloud, Vimeo, Facebook, Bluesky, Bandcamp, Rumble, Odysee, PeerTube, Mastodon, Telegram, Dailymotion, Bilibili, Mixcloud, and more).
+  - **Video & Audio mode, format, and quality controls**:
+    - **Video**: `MP4` / `WebM` / `Original`, quality selector (`Best`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`) plus expandable exact-stream selector from probed formats, with automatic FFmpeg best-audio merging.
+    - **Audio**: `MP3` / `M4A` / `Opus` / `Original`, quality selector (`Best`, `320 kbps`, `192 kbps`, `128 kbps`, `96 kbps`).
+  - **Metadata preview**: thumbnail, title, uploader, duration, provider badge, and available resolutions before downloading.
+  - **Android Share Sheet integration (`ACTION_SEND`)**: sharing any URL from YouTube, X, TikTok, Instagram, Reddit, browsers, or any other app to **T-Post** automatically switches to the **`MEDIA`** tab, opens **Download linked media**, pre-fills the URL, and fetches metadata immediately (still gated safely behind PIN / Notepad stealth lock when active).
+  - **Immediate Blossom upload**: as soon as downloading/converting finishes, T-Post uploads the media straight to your selected Blossom server (with full failover pool), adds it to your Media Gallery, copies the Blossom link to your clipboard, and deletes temporary cache files.
+  - **Privacy & Tor-aware**: zero third-party downloader proxies, zero trackers, routes `yt-dlp` traffic through T-Post's Tor/Orbot proxy when Tor mode is enabled, and includes one-tap on-device `yt-dlp` engine updates.
+
+### Packaging & Release Notes (`v0.8.0`, `versionCode=10`)
+
+- **Android per-ABI APKs** (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` for both `direct` and `fdroid` FOSS flavors — same per-ABI layout as DBase Downloader so every APK bundles full yt-dlp + FFmpeg while staying ~68 MiB).
+- **Direct real-filename NIP-5A nsite downloads** (`nsite.run` backed by `files.sovbit.host` + `blossom.primal.net` + `nostr.download`, HTTP 200, 0 redirects, zero `<hash>.bin` filenames).
+
 ## [0.7.5] — 2026-11-22
 
 ### Fixed — Real Filenames for GitWorkshop.dev / NIP-82 Release Downloads
 
 - **Eliminated `<hash>.bin` browser downloads on GitWorkshop.dev**:
   - Previously, Blossom servers like `blossom.primal.net` 302-redirected downloads to `r2a.primal.net/.../<sha256>.bin`, causing browsers to save every package as `<hash>.bin` instead of its real filename.
-  - All `v0.7.5` release packages are now mirrored to `files.sovbit.host` (direct HTTP 200, zero redirects), `blossom.primal.net`, and `nostr.download`, and published via a **NIP-5A `kind 15128` nsite manifest** under `https://npub1xs0fk7a2easnz3ky0wayz53tmlvqdk3uvmta42xxw5gxcguhul6qhv7ykz.nsite.lol/releases/v0.7.5/<filename>`.
+  - All `v0.7.5` release packages are now mirrored to `files.sovbit.host` (direct HTTP 200, zero redirects), `blossom.primal.net`, and `nostr.download`, and published via a **NIP-5A `kind 15128` nsite manifest** under `https://npub1xs0fk7a2easnz3ky0wayz53tmlvqdk3uvmta42xxw5gxcguhul6qhv7ykz.nsite.run/releases/v0.7.5/<filename>`.
   - Every NIP-82 `kind 3063` software asset points its `url` directly to the nsite path (HTTP 200, no redirect, real filename + exact MIME type) so clicking any asset on GitWorkshop.dev downloads with the exact `.apk`, `.deb`, `.rpm`, `.apk.tar.gz`, or `.txt` filename.
 - **Added `.ngit/release.yaml` manifest** for repeatable `ngit release publish` releases across Android, Debian/Ubuntu, Fedora/RHEL, and pure-musl Alpine Linux.
 

@@ -134,6 +134,50 @@ class BlossomLibrary @Inject constructor(
     }
 
     /**
+     * Uploads an already-downloaded local [file] directly to Blossom (without
+     * re-transcoding) and records the resulting blob in the MEDIA gallery.
+     * Used immediately after [LinkedMediaDownloader] finishes downloading video
+     * or audio from an external link.
+     */
+    suspend fun uploadLocalFile(
+        file: File,
+        displayName: String,
+        mime: String,
+        extension: String,
+        preferredServer: String?,
+    ): BlossomBlobEntity = withContext(Dispatchers.IO) {
+        val signer = signerFactory.forActiveAccount()
+            ?: error("no active account — add one first")
+        require(file.exists() && file.length() > 0L) { "downloaded file is empty or missing" }
+
+        val resolvedExt = extension.ifBlank { FileKinds.extensionOf(displayName) }
+        val resolvedMime = FileKinds.mimeFor(mime, displayName)
+        val url = uploader.upload(
+            file = file,
+            mime = resolvedMime,
+            preferredServer = preferredServer,
+            signer = signer,
+            alt = "Uploading $displayName",
+            extension = resolvedExt,
+        )
+        val sha256 = sha256FromUrl(url) ?: BlossomClient.sha256Hex(file)
+        val blob = BlossomBlobEntity(
+            accountPubkey = signer.pubkey,
+            url = url,
+            server = serverOf(url),
+            sha256 = sha256,
+            name = displayName.ifBlank { "tpost-media.$resolvedExt".trimEnd('.') },
+            mime = resolvedMime,
+            size = file.length(),
+            extension = resolvedExt,
+            createdAt = System.currentTimeMillis(),
+        )
+        val id = dao.insert(blob)
+        Timber.i("blossom library: recorded downloaded media %s (%d bytes) -> %s", blob.name, blob.size, blob.server)
+        blob.copy(id = id)
+    }
+
+    /**
      * Asks the server that holds [blob] to delete it (BUD-02 `DELETE /<sha256>`
      * with a kind 24242 `t=delete` token) and drops the row when the server
      * confirms.

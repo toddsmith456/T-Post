@@ -41,6 +41,7 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var screenTimeManager: ScreenTimeManager
     @Inject lateinit var stealthManager: StealthManager
     @Inject lateinit var appSettings: AppSettings
+    @Inject lateinit var sharedLinkBus: social.tbone.media.SharedLinkBus
 
     private val amberLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -93,6 +94,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        sharedLinkBus.submitFromIntent(intent)
 
         // Stealth: re-apply the launcher alias (Notepad disguise vs T-Post) on
         // every cold start so a failed switch never leaves no launcher behind.
@@ -176,6 +178,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sharedLinkBus.submitFromIntent(intent)
     }
 
     override fun onResume() {

@@ -19,6 +19,9 @@ import social.tbone.bridge.SocialBridgeUrlNormalizer
 import social.tbone.bridge.UploadedBridgeMedia
 import social.tbone.media.BlossomLinkParser
 import social.tbone.media.FileKinds
+import social.tbone.media.LinkedMediaDownloadRequest
+import social.tbone.media.LinkedMediaDownloadStage
+import social.tbone.media.LinkedMediaInfo
 import social.tbone.media.blossom.BlossomAuth
 import social.tbone.media.blossom.BlossomClient
 import social.tbone.media.blossom.BlossomServerPool
@@ -68,11 +71,13 @@ class DesktopTPostEngine(
 
     val vault: DesktopKeyVault
     val store: DesktopStateStore
+    val mediaDownloader: DesktopMediaDownloader
 
     init {
         storagePaths.ensureDirectories()
         vault = DesktopKeyVault(File(storagePaths.dataDir, "vault.enc"), passphraseProvider)
         store = DesktopStateStore(File(storagePaths.dataDir, "state.json"))
+        mediaDownloader = DesktopMediaDownloader(File(storagePaths.cacheDir))
         val sec = store.read().security
         relayPublisher.buildClient(sec.torRequired, sec.customTorHost, sec.customTorPort)
     }
@@ -243,6 +248,68 @@ class DesktopTPostEngine(
             }
         }
         throw IllegalStateException("Upload failed on all Blossom servers: ${failures.joinToString("; ")}")
+    }
+
+    fun detectDownloaderTools(): DesktopDownloaderAvailability = mediaDownloader.detectTools()
+
+    private fun activeProxyUrlForDownloader(state: DesktopAppStateData): String? {
+        val tor = detectTor()
+        if (state.security.torRequired && tor == null) {
+            throw IllegalStateException("Tor kill-switch is active but no Tor proxy is reachable")
+        }
+        return tor?.let {
+            val scheme = if (it.protocol.name.equals("HTTP", ignoreCase = true)) "http" else "socks5h"
+            "$scheme://${it.host}:${it.port}"
+        }
+    }
+
+    suspend fun probeLinkedMedia(rawUrl: String): LinkedMediaInfo {
+        val state = store.read()
+        val proxyUrl = activeProxyUrlForDownloader(state)
+        return mediaDownloader.probe(rawUrl, proxyUrl)
+    }
+
+    /**
+     * Downloads video or audio from any yt-dlp-supported URL (1,750+ sites) or
+     * direct media URL, then immediately uploads the resulting file to Blossom
+     * and records it in the MEDIA library.
+     */
+    suspend fun downloadLinkedMediaAndUpload(
+        request: LinkedMediaDownloadRequest,
+        onStage: (LinkedMediaDownloadStage) -> Unit = {},
+    ): DesktopBlossomBlob = withContext(Dispatchers.IO) {
+        val state = store.read()
+        val proxyUrl = activeProxyUrlForDownloader(state)
+        val http = relayPublisher.buildClient(
+            state.security.torRequired,
+            state.security.customTorHost,
+            state.security.customTorPort,
+        )
+        val downloaded = mediaDownloader.download(
+            request = request,
+            httpClient = http,
+            proxyUrl = proxyUrl,
+            onStage = onStage,
+        )
+        try {
+            onStage(
+                LinkedMediaDownloadStage.UploadingToBlossom(
+                    filename = downloaded.displayName,
+                    server = request.targetBlossomServer,
+                ),
+            )
+            val blob = uploadFileToBlossom(downloaded.file, request.targetBlossomServer)
+            onStage(
+                LinkedMediaDownloadStage.Done(
+                    blossomUrl = blob.url,
+                    filename = blob.filename,
+                    server = blob.server,
+                ),
+            )
+            blob
+        } finally {
+            runCatching { downloaded.workDir.deleteRecursively() }
+        }
     }
 
     suspend fun mirrorBlob(sha256: String, targetServerRaw: String): DesktopBlossomBlob {

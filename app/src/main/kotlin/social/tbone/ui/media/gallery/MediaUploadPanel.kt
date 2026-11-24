@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Link
@@ -48,6 +49,7 @@ fun MediaUploadPanel(
     uploading: Boolean,
     onSelectServer: (String?) -> Unit,
     onPickKind: (UploadKind) -> Unit,
+    onDownloadLinkedMedia: () -> Unit,
     onAddBlossomLink: () -> Unit,
     onManageServers: () -> Unit,
     onDismiss: () -> Unit,
@@ -106,6 +108,44 @@ fun MediaUploadPanel(
                 )
                 Spacer(Modifier.height(6.dp))
             }
+
+            // Download video/audio from 1,750+ sites (yt-dlp + FFmpeg) and upload straight to Blossom.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .appBorder(1.dp, BonyColors.Accent)
+                    .background(BonyColors.AccentBg)
+                    .clickable(enabled = !uploading) { onDownloadLinkedMedia() }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    tint = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Download linked media",
+                        style = BonyType.tag.copy(
+                            color = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                        ),
+                    )
+                    Text(
+                        text = "YouTube, X, TikTok, Instagram, SoundCloud & 1,750+ sites → Blossom",
+                        style = BonyType.metaDim.copy(color = BonyColors.TextDim),
+                    )
+                }
+                Text(
+                    text = "→",
+                    style = BonyType.body.copy(
+                        color = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
 
             // Existing Blossom URL — register in gallery without re-uploading bytes.
             Row(

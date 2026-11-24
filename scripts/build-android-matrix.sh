@@ -117,7 +117,7 @@ copy_and_verify() {
 }
 
 DIRECT_DIR="$ROOT/app/build/outputs/apk/direct/release"
-for abi in universal arm64-v8a armeabi-v7a x86_64 x86; do
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
   copy_and_verify \
     "$DIRECT_DIR/app-direct-${abi}-release.apk" \
     "T-Post-${VERSION_NAME}-direct-${abi}${SUFFIX}-release.apk" \
@@ -126,17 +126,19 @@ for abi in universal arm64-v8a armeabi-v7a x86_64 x86; do
 done
 
 FDROID_DIR="$ROOT/app/build/outputs/apk/fdroid/release"
-copy_and_verify \
-  "$FDROID_DIR/app-fdroid-universal-release.apk" \
-  "T-Post-${VERSION_NAME}-fdroid-universal${SUFFIX}-release.apk" \
-  "social.tpost" \
-  1
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+  copy_and_verify \
+    "$FDROID_DIR/app-fdroid-${abi}-release.apk" \
+    "T-Post-${VERSION_NAME}-fdroid-${abi}${SUFFIX}-release.apk" \
+    "social.tpost" \
+    1
+done
 
 if [ "$INCLUDE_BETA" = "1" ]; then
   BETA_DIR="$ROOT/app/build/outputs/apk/direct/beta"
   copy_and_verify \
-    "$BETA_DIR/app-direct-universal-beta.apk" \
-    "T-Post-${VERSION_NAME}-beta-universal${SUFFIX}.apk" \
+    "$BETA_DIR/app-direct-arm64-v8a-beta.apk" \
+    "T-Post-${VERSION_NAME}-beta-arm64-v8a${SUFFIX}.apk" \
     "social.tpost.beta" \
     0
 fi

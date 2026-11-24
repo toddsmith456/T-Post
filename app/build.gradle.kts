@@ -118,7 +118,9 @@ android {
             isEnable = enableAbiSplits
             reset()
             include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
+            // Per-ABI APKs keep each APK ~67 MiB with bundled yt-dlp + FFmpeg
+            // instead of a ~210 MiB fat universal APK (same strategy as DBase/F-Droid).
+            isUniversalApk = false
         }
     }
 
@@ -216,6 +218,11 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Required by youtubedl-android so bundled Python, yt-dlp, and FFmpeg
+            // binaries are extracted into nativeLibraryDir and executable on Android 10+.
+            useLegacyPackaging = true
+        }
         resources {
             // BouncyCastle ships multi-release OSGi manifests under
             // META-INF/versions/ with POSIX permission attributes that corrupt
@@ -325,6 +332,10 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
+
+    // Linked media downloader (yt-dlp + FFmpeg — 1,750+ sites, audio & video)
+    implementation(libs.youtubedl.library)
+    implementation(libs.youtubedl.ffmpeg)
 
     // Unit tests (JVM only — build-time, never shipped in the APK)
     testImplementation("junit:junit:4.13.2")

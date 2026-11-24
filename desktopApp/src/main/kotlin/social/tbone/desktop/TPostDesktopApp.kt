@@ -43,8 +43,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import social.tbone.bridge.FacebookBridgeBackupCrypto
+import social.tbone.media.LinkedAudioFormat
+import social.tbone.media.LinkedAudioQuality
+import social.tbone.media.LinkedMediaDownloadRequest
+import social.tbone.media.LinkedMediaDownloadStage
+import social.tbone.media.LinkedMediaInfo
+import social.tbone.media.LinkedMediaType
+import social.tbone.media.LinkedVideoFormat
+import social.tbone.media.LinkedVideoQuality
 import social.tbone.nostr.Nip19
 import social.tbone.platform.desktop.DesktopAppStateData
+import social.tbone.platform.desktop.DesktopDownloaderAvailability
 import social.tbone.platform.desktop.DesktopScheduledNoteRecord
 import java.awt.FileDialog
 import java.awt.Frame
@@ -172,6 +181,30 @@ fun TPostDesktopApp(
                     when (selectedTab) {
                         0 -> MediaTab(
                             state = state,
+                            downloaderTools = remember { engine.detectDownloaderTools() },
+                            onProbeLinkedMedia = { url -> engine.probeLinkedMedia(url) },
+                            onDownloadLinkedMedia = { req, onStage ->
+                                statusBanner = "Downloading linked media…"
+                                scope.launch {
+                                    runCatching {
+                                        engine.downloadLinkedMediaAndUpload(req) { stage ->
+                                            onStage(stage)
+                                            when (stage) {
+                                                is LinkedMediaDownloadStage.Downloading -> statusBanner = stage.detail
+                                                is LinkedMediaDownloadStage.UploadingToBlossom -> statusBanner = "Uploading ${stage.filename} to Blossom…"
+                                                else -> Unit
+                                            }
+                                        }
+                                    }.onSuccess { blob ->
+                                        copyToClipboard(blob.url)
+                                        onStage(LinkedMediaDownloadStage.Done(blob.url, blob.filename, blob.server))
+                                        refresh("Downloaded & uploaded ${blob.filename} → ${blob.server} (link copied)")
+                                    }.onFailure { err ->
+                                        onStage(LinkedMediaDownloadStage.Error(err.message ?: "Download failed"))
+                                        refresh("Download error: ${err.message}")
+                                    }
+                                }
+                            },
                             onUploadFile = { file, preferred ->
                                 statusBanner = "Uploading ${file.name} to Blossom…"
                                 scope.launch {
@@ -362,6 +395,9 @@ private fun DecoyNotesView(state: DesktopAppStateData, onSave: (String, String) 
 @Composable
 private fun MediaTab(
     state: DesktopAppStateData,
+    downloaderTools: DesktopDownloaderAvailability,
+    onProbeLinkedMedia: suspend (String) -> LinkedMediaInfo,
+    onDownloadLinkedMedia: (LinkedMediaDownloadRequest, (LinkedMediaDownloadStage) -> Unit) -> Unit,
     onUploadFile: (File, String?) -> Unit,
     onAddLink: (String, String) -> Unit,
     onSyncList: (String) -> Unit,
@@ -374,6 +410,17 @@ private fun MediaTab(
     var linkName by remember { mutableStateOf("") }
     var mirrorServer by remember { mutableStateOf(state.blossomServers.firstOrNull { it != state.defaultBlossomServer } ?: state.defaultBlossomServer) }
 
+    // Linked Media Downloader state (yt-dlp + FFmpeg → immediate Blossom upload)
+    var dlUrl by remember { mutableStateOf("") }
+    var dlMediaType by remember { mutableStateOf(LinkedMediaType.VIDEO) }
+    var dlVideoFormat by remember { mutableStateOf(LinkedVideoFormat.MP4) }
+    var dlAudioFormat by remember { mutableStateOf(LinkedAudioFormat.MP3) }
+    var dlVideoQuality by remember { mutableStateOf(LinkedVideoQuality.BEST) }
+    var dlAudioQuality by remember { mutableStateOf(LinkedAudioQuality.BEST) }
+    var dlInfo by remember { mutableStateOf<LinkedMediaInfo?>(null) }
+    var dlStage by remember { mutableStateOf<LinkedMediaDownloadStage>(LinkedMediaDownloadStage.Idle) }
+    var dlProbing by remember { mutableStateOf(false) }
+
     SectionTitle("BLOSSOM MEDIA UPLOAD & SYNC")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(onClick = { scope.launch { val chosen = withContext(Dispatchers.IO) { pickLocalFile("Upload File to Blossom") }; if (chosen != null) onUploadFile(chosen, state.defaultBlossomServer) } }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) {
@@ -381,6 +428,122 @@ private fun MediaTab(
         }
         OutlinedButton(onClick = { onSyncList(state.defaultBlossomServer) }) {
             Text("Sync /list (${state.defaultBlossomServer.removePrefix("https://")})", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    SectionTitle("DOWNLOAD LINKED MEDIA → BLOSSOM (YOUTUBE, X, TIKTOK, INSTAGRAM, SOUNDCLOUD & 1,750+ SITES)")
+    SectionCard {
+        val toolLabel = if (downloaderTools.hasYtDlp) {
+            "Engine: yt-dlp ${downloaderTools.ytDlpVersion ?: "OK"}" +
+                if (downloaderTools.hasFfmpeg) " + FFmpeg OK" else " (install ffmpeg for MP3/MP4 merging)"
+        } else {
+            downloaderTools.installHint
+        }
+        Text(toolLabel, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (downloaderTools.hasYtDlp) GreenOk else TextMute)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = dlUrl,
+                onValueChange = { dlUrl = it; dlInfo = null },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("Paste any YouTube, X, TikTok, Instagram, Reddit, SoundCloud, Vimeo, or direct media URL", fontSize = 12.sp) },
+            )
+            OutlinedButton(
+                enabled = !dlProbing && !dlStage.isBusy && dlUrl.isNotBlank(),
+                onClick = {
+                    dlProbing = true
+                    dlStage = LinkedMediaDownloadStage.Probing()
+                    scope.launch {
+                        runCatching { onProbeLinkedMedia(dlUrl) }
+                            .onSuccess { info -> dlInfo = info; dlStage = LinkedMediaDownloadStage.Idle }
+                            .onFailure { err -> dlStage = LinkedMediaDownloadStage.Error(err.message ?: "Probe failed") }
+                        dlProbing = false
+                    }
+                },
+            ) {
+                Text(if (dlProbing) "Fetching…" else "Fetch Info", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+        dlInfo?.let { info ->
+            Spacer(Modifier.height(8.dp))
+            Text("${info.title} [${info.providerName}]", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = TextPrimary)
+            val meta = listOfNotNull(
+                info.uploader.takeIf { it.isNotBlank() },
+                info.formattedDuration,
+                info.availableHeights.takeIf { it.isNotEmpty() }?.let { "heights: ${it.take(5).joinToString("p, ")}p" },
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) Text(meta, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Mode:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            LinkedMediaType.entries.forEach { t ->
+                if (dlMediaType == t) Button(onClick = { dlMediaType = t }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(t.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                else OutlinedButton(onClick = { dlMediaType = t }) { Text(t.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("Format:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            if (dlMediaType == LinkedMediaType.VIDEO) {
+                LinkedVideoFormat.entries.forEach { f ->
+                    if (dlVideoFormat == f) Button(onClick = { dlVideoFormat = f }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    else OutlinedButton(onClick = { dlVideoFormat = f }) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                }
+            } else {
+                LinkedAudioFormat.entries.forEach { f ->
+                    if (dlAudioFormat == f) Button(onClick = { dlAudioFormat = f }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    else OutlinedButton(onClick = { dlAudioFormat = f }) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Quality:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            if (dlMediaType == LinkedMediaType.VIDEO) {
+                LinkedVideoQuality.entries.forEach { q ->
+                    if (dlVideoQuality == q) Button(onClick = { dlVideoQuality = q }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    else OutlinedButton(onClick = { dlVideoQuality = q }) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                }
+            } else {
+                LinkedAudioQuality.entries.forEach { q ->
+                    if (dlAudioQuality == q) Button(onClick = { dlAudioQuality = q }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    else OutlinedButton(onClick = { dlAudioQuality = q }) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                enabled = !dlStage.isBusy && dlUrl.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentCoral),
+                onClick = {
+                    val req = LinkedMediaDownloadRequest(
+                        url = dlUrl.trim(),
+                        mediaType = dlMediaType,
+                        videoFormat = dlVideoFormat,
+                        audioFormat = dlAudioFormat,
+                        videoQuality = dlVideoQuality,
+                        audioQuality = dlAudioQuality,
+                        targetBlossomServer = state.defaultBlossomServer,
+                    )
+                    onDownloadLinkedMedia(req) { s -> dlStage = s }
+                },
+            ) {
+                Text(if (dlStage.isBusy) "Working…" else "Download & Upload to Blossom", fontFamily = FontFamily.Monospace)
+            }
+            val stageMsg = when (val s = dlStage) {
+                is LinkedMediaDownloadStage.Downloading -> s.detail
+                is LinkedMediaDownloadStage.UploadingToBlossom -> "Uploading ${s.filename} to Blossom…"
+                is LinkedMediaDownloadStage.Done -> "Uploaded ${s.filename} (link copied)"
+                is LinkedMediaDownloadStage.Error -> "Error: ${s.message}"
+                is LinkedMediaDownloadStage.Probing -> s.detail
+                is LinkedMediaDownloadStage.Initializing -> s.detail
+                LinkedMediaDownloadStage.Idle -> ""
+            }
+            if (stageMsg.isNotBlank()) {
+                Text(stageMsg, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (dlStage is LinkedMediaDownloadStage.Error) AccentCoral else GreenOk)
+            }
         }
     }
 

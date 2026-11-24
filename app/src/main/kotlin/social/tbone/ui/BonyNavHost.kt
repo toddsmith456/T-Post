@@ -95,6 +95,8 @@ fun BonyNavHost() {
     val mediaSettings: MediaSettingsViewModel = hiltViewModel()
     val chromeSettings: ThemeViewModel = hiltViewModel()
     val stealthGate: StealthGateViewModel = hiltViewModel()
+    val sharedLinkViewModel: SharedLinkViewModel = hiltViewModel()
+    val pendingSharedUrl by sharedLinkViewModel.pendingUrl.collectAsStateWithLifecycle()
     val notepadFrontEnabled by stealthGate.notepadFrontEnabled.collectAsStateWithLifecycle()
     val decoyUnlocked by stealthGate.decoyUnlocked.collectAsStateWithLifecycle()
     val isStealthLocked = notepadFrontEnabled && !decoyUnlocked
@@ -299,6 +301,14 @@ fun BonyNavHost() {
                         }
                     }
                 }
+
+                // Shared media URL: automatically open the MEDIA tab so the
+                // "Download Linked Media" sheet appears immediately.
+                LaunchedEffect(pendingSharedUrl, ready.hasAccount) {
+                    if (pendingSharedUrl != null && ready.hasAccount) {
+                        navController.switchToTab(BottomTab.MEDIA)
+                    }
+                }
             }
         }
     }
@@ -501,4 +511,11 @@ class LockViewModel @Inject constructor(
     val pendingOpenDms: StateFlow<Boolean> = lockManager.pendingOpenDms
     fun unlock() = lockManager.unlock()
     fun consumePendingOpenDms() = lockManager.consumePendingOpenDms()
+}
+
+@HiltViewModel
+class SharedLinkViewModel @Inject constructor(
+    sharedLinkBus: social.tbone.media.SharedLinkBus,
+) : ViewModel() {
+    val pendingUrl: StateFlow<String?> = sharedLinkBus.pendingUrl
 }

@@ -1,0 +1,7 @@
+v0.8.0 — Linked Media Downloader → Instant Blossom Upload (DBase-Style, 1,750+ Sites):
+• Added "Download linked media" inside the MEDIA tab (+ button → Download linked media) powered by bundled yt-dlp + FFmpeg on Android (and local yt-dlp/ffmpeg on Linux & Alpine) supporting 1,750+ sites (YouTube, X/Twitter, TikTok, Instagram, Reddit, Twitch, SoundCloud, Vimeo, Bluesky, Bandcamp, Rumble, Odysee, PeerTube, Mastodon, Telegram, and more)
+• Full Video & Audio options: Video (MP4/WebM/Original; Best / 2160p 4K / 1440p / 1080p / 720p / 480p / 360p / exact probed stream, auto-merged with best audio) and Audio (MP3/M4A/Opus/Original; Best / 320k / 192k / 128k / 96k)
+• Live metadata preview (thumbnail, title, uploader, duration, provider badge) + one-tap yt-dlp engine self-update + Tor proxy support
+• Android Share Sheet support: sharing any link to T-Post automatically switches to the MEDIA tab, opens Download Linked Media, and fetches metadata
+• Immediately uploads downloaded media straight to your Blossom server, copies the Blossom URL to clipboard, and cleans up temp files
+• Published via NIP-5A nsite.run + files.sovbit.host with exact real filenames (zero .bin redirects)

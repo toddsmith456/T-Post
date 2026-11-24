@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,13 +18,42 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.tbone.db.BlossomBlobEntity
 import social.tbone.media.BlossomLibrary
+import social.tbone.media.LinkedAudioFormat
+import social.tbone.media.LinkedAudioQuality
+import social.tbone.media.LinkedMediaCommandBuilder
+import social.tbone.media.LinkedMediaDownloadRequest
+import social.tbone.media.LinkedMediaDownloadStage
+import social.tbone.media.LinkedMediaDownloader
+import social.tbone.media.LinkedMediaInfo
+import social.tbone.media.LinkedMediaType
+import social.tbone.media.LinkedVideoFormat
+import social.tbone.media.LinkedVideoQuality
 import social.tbone.media.MediaLayout
 import social.tbone.media.MediaSort
 import social.tbone.media.MediaSorter
+import social.tbone.media.SharedLinkBus
 import social.tbone.media.UploadKind
 import social.tbone.media.blossom.BlossomServerUrl
 import social.tbone.settings.AppSettings
 import javax.inject.Inject
+
+/** UI state for the "Download Linked Media → Blossom" sheet inside the MEDIA tab. */
+data class LinkedMediaUiState(
+    val url: String = "",
+    val info: LinkedMediaInfo? = null,
+    val probing: Boolean = false,
+    val mediaType: LinkedMediaType = LinkedMediaType.VIDEO,
+    val videoFormat: LinkedVideoFormat = LinkedVideoFormat.MP4,
+    val audioFormat: LinkedAudioFormat = LinkedAudioFormat.MP3,
+    val videoQuality: LinkedVideoQuality = LinkedVideoQuality.BEST,
+    val audioQuality: LinkedAudioQuality = LinkedAudioQuality.BEST,
+    val selectedFormatId: String? = null,
+    val stage: LinkedMediaDownloadStage = LinkedMediaDownloadStage.Idle,
+    val updatingEngine: Boolean = false,
+    val engineMessage: String? = null,
+) {
+    val isBusy: Boolean get() = stage.isBusy || probing
+}
 
 /** What the MEDIA tab renders. */
 data class MediaUiState(
@@ -65,12 +95,22 @@ data class MediaUiState(
 @HiltViewModel
 class MediaGalleryViewModel @Inject constructor(
     private val library: BlossomLibrary,
+    private val linkedDownloader: LinkedMediaDownloader,
+    private val sharedLinkBus: SharedLinkBus,
     private val appSettings: AppSettings,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MediaUiState())
     val uiState: StateFlow<MediaUiState> = _uiState.asStateFlow()
+
+    private val _downloadState = MutableStateFlow(LinkedMediaUiState())
+    val downloadState: StateFlow<LinkedMediaUiState> = _downloadState.asStateFlow()
+
+    val pendingSharedUrl: StateFlow<String?> = sharedLinkBus.pendingUrl
+
+    private var activeDownloadJob: Job? = null
+    private var activeProbeJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -278,6 +318,237 @@ class MediaGalleryViewModel @Inject constructor(
             _uiState.update {
                 it.copy(message = "removed from this list", messageIsError = false)
             }
+        }
+    }
+
+    // ── Download Linked Media → Blossom ──────────────────────────────────────
+
+    fun consumePendingSharedUrl(): String? = sharedLinkBus.consume()
+
+    fun setDownloadUrl(raw: String) {
+        _downloadState.update { state ->
+            val changed = state.url != raw
+            state.copy(
+                url = raw,
+                info = if (changed) null else state.info,
+                selectedFormatId = if (changed) null else state.selectedFormatId,
+                stage = if (state.stage is LinkedMediaDownloadStage.Error || state.stage is LinkedMediaDownloadStage.Done) {
+                    LinkedMediaDownloadStage.Idle
+                } else state.stage,
+            )
+        }
+    }
+
+    fun setDownloadMediaType(type: LinkedMediaType) {
+        _downloadState.update { it.copy(mediaType = type, selectedFormatId = null) }
+    }
+
+    fun setDownloadVideoFormat(format: LinkedVideoFormat) {
+        _downloadState.update { it.copy(videoFormat = format) }
+    }
+
+    fun setDownloadAudioFormat(format: LinkedAudioFormat) {
+        _downloadState.update { it.copy(audioFormat = format) }
+    }
+
+    fun setDownloadVideoQuality(quality: LinkedVideoQuality) {
+        _downloadState.update { it.copy(videoQuality = quality, selectedFormatId = null) }
+    }
+
+    fun setDownloadAudioQuality(quality: LinkedAudioQuality) {
+        _downloadState.update { it.copy(audioQuality = quality, selectedFormatId = null) }
+    }
+
+    fun selectSpecificFormat(formatId: String?) {
+        _downloadState.update { it.copy(selectedFormatId = formatId) }
+    }
+
+    fun resetDownloadSheet() {
+        if (_downloadState.value.stage.isBusy) return
+        activeProbeJob?.cancel()
+        _downloadState.value = LinkedMediaUiState()
+    }
+
+    fun probeLinkedMedia(urlOverride: String? = null) {
+        val raw = (urlOverride ?: _downloadState.value.url).trim()
+        val extracted = LinkedMediaCommandBuilder.extractFirstUrl(raw)
+        if (extracted == null) {
+            _downloadState.update {
+                it.copy(
+                    probing = false,
+                    stage = LinkedMediaDownloadStage.Error("Paste a valid http(s) media link"),
+                )
+            }
+            return
+        }
+        activeProbeJob?.cancel()
+        activeProbeJob = viewModelScope.launch {
+            _downloadState.update {
+                it.copy(
+                    url = extracted,
+                    probing = true,
+                    info = null,
+                    selectedFormatId = null,
+                    stage = LinkedMediaDownloadStage.Probing("Fetching title & formats…"),
+                )
+            }
+            runCatching {
+                linkedDownloader.probe(extracted)
+            }.onSuccess { info ->
+                _downloadState.update {
+                    it.copy(
+                        probing = false,
+                        info = info,
+                        stage = LinkedMediaDownloadStage.Idle,
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _downloadState.update {
+                    it.copy(
+                        probing = false,
+                        stage = LinkedMediaDownloadStage.Error(
+                            err.message?.take(220) ?: "Could not fetch media metadata",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Downloads video or audio using yt-dlp + FFmpeg, then IMMEDIATELY uploads
+     * the finished media file to Blossom, copies the Blossom URL to clipboard,
+     * and cleans up temporary cache files.
+     */
+    fun startDownloadAndUpload(onCompleted: () -> Unit) {
+        val dl = _downloadState.value
+        if (dl.stage.isBusy) return
+        val extracted = LinkedMediaCommandBuilder.extractFirstUrl(dl.url)
+        if (extracted == null) {
+            _downloadState.update {
+                it.copy(stage = LinkedMediaDownloadStage.Error("Paste a valid http(s) media link"))
+            }
+            return
+        }
+        val preferredServer = _uiState.value.selectedServer
+        val request = LinkedMediaDownloadRequest(
+            url = extracted,
+            mediaType = dl.mediaType,
+            videoFormat = dl.videoFormat,
+            audioFormat = dl.audioFormat,
+            videoQuality = dl.videoQuality,
+            audioQuality = dl.audioQuality,
+            explicitFormatId = dl.selectedFormatId,
+            targetBlossomServer = preferredServer,
+        )
+
+        activeProbeJob?.cancel()
+        activeDownloadJob?.cancel()
+        activeDownloadJob = viewModelScope.launch {
+            _downloadState.update {
+                it.copy(
+                    url = extracted,
+                    probing = false,
+                    stage = LinkedMediaDownloadStage.Initializing("Preparing yt-dlp & FFmpeg…"),
+                )
+            }
+            var downloadedWorkDir: java.io.File? = null
+            try {
+                val downloaded = linkedDownloader.download(
+                    request = request,
+                    knownTitle = _downloadState.value.info?.title,
+                ) { progress, eta, detail ->
+                    _downloadState.update {
+                        it.copy(
+                            stage = LinkedMediaDownloadStage.Downloading(
+                                progressPercent = progress,
+                                etaSeconds = eta,
+                                detail = detail,
+                            ),
+                        )
+                    }
+                }
+                downloadedWorkDir = downloaded.workDir
+
+                _downloadState.update {
+                    it.copy(
+                        stage = LinkedMediaDownloadStage.UploadingToBlossom(
+                            filename = downloaded.displayName,
+                            server = preferredServer,
+                        ),
+                    )
+                }
+                val blob = library.uploadLocalFile(
+                    file = downloaded.file,
+                    displayName = downloaded.displayName,
+                    mime = downloaded.mime,
+                    extension = downloaded.extension,
+                    preferredServer = preferredServer,
+                )
+                copyToClipboard(blob.url)
+
+                _downloadState.update {
+                    it.copy(
+                        stage = LinkedMediaDownloadStage.Done(
+                            blossomUrl = blob.url,
+                            filename = blob.name,
+                            server = blob.server,
+                        ),
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        message = "downloaded & uploaded ${blob.name} · link copied",
+                        messageIsError = false,
+                    )
+                }
+                onCompleted()
+            } catch (cancelled: CancellationException) {
+                _downloadState.update { it.copy(stage = LinkedMediaDownloadStage.Idle) }
+                throw cancelled
+            } catch (err: Exception) {
+                _downloadState.update {
+                    it.copy(
+                        stage = LinkedMediaDownloadStage.Error(
+                            err.message?.take(240) ?: "Download or Blossom upload failed",
+                        ),
+                    )
+                }
+            } finally {
+                runCatching { downloadedWorkDir?.deleteRecursively() }
+            }
+        }
+    }
+
+    fun cancelLinkedDownload() {
+        linkedDownloader.cancelActiveDownload()
+        activeDownloadJob?.cancel()
+        activeProbeJob?.cancel()
+        _downloadState.update {
+            it.copy(
+                probing = false,
+                stage = LinkedMediaDownloadStage.Idle,
+            )
+        }
+    }
+
+    fun updateYtDlpEngine() {
+        if (_downloadState.value.updatingEngine || _downloadState.value.stage.isBusy) return
+        viewModelScope.launch {
+            _downloadState.update { it.copy(updatingEngine = true, engineMessage = "Updating yt-dlp…") }
+            runCatching { linkedDownloader.updateEngine() }
+                .onSuccess { msg ->
+                    _downloadState.update { it.copy(updatingEngine = false, engineMessage = msg) }
+                }
+                .onFailure { err ->
+                    _downloadState.update {
+                        it.copy(
+                            updatingEngine = false,
+                            engineMessage = "Update failed: ${err.message?.take(120) ?: "unknown error"}",
+                        )
+                    }
+                }
         }
     }
 

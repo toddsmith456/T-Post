@@ -90,15 +90,31 @@ fun MediaGalleryScreen(
     viewModel: MediaGalleryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    val pendingSharedUrl by viewModel.pendingSharedUrl.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showUploadPanel by remember { mutableStateOf(false) }
     var showAddLinkDialog by remember { mutableStateOf(false) }
+    var showDownloadLinkedSheet by remember { mutableStateOf(false) }
     var pendingKind by remember { mutableStateOf<UploadKind?>(null) }
     var deleteTarget by remember { mutableStateOf<BlossomBlobEntity?>(null) }
     var imagePreview by remember { mutableStateOf<String?>(null) }
     var videoPreview by remember { mutableStateOf<String?>(null) }
     val videoQuality = LocalVideoQuality.current
+
+    // Sharing a link to T-Post automatically opens this tab and launches
+    // "Download linked media" with the shared URL pre-filled and probed.
+    LaunchedEffect(pendingSharedUrl) {
+        val url = viewModel.consumePendingSharedUrl()
+        if (url != null) {
+            showUploadPanel = false
+            showAddLinkDialog = false
+            showDownloadLinkedSheet = true
+            viewModel.setDownloadUrl(url)
+            viewModel.probeLinkedMedia(url)
+        }
+    }
 
     // Tapping a file previews it if it is media, and copies the link otherwise —
     // the same "open" gesture a file manager has, tuned for a link-first app.
@@ -205,11 +221,15 @@ fun MediaGalleryScreen(
         MediaUploadPanel(
             servers = state.servers,
             selectedServer = state.selectedServer,
-            uploading = state.uploadingKind != null,
+            uploading = state.uploadingKind != null || downloadState.stage.isBusy,
             onSelectServer = viewModel::selectServer,
             onPickKind = { kind ->
                 pendingKind = kind
                 picker.launch(kind.pickerMimes)
+            },
+            onDownloadLinkedMedia = {
+                showUploadPanel = false
+                showDownloadLinkedSheet = true
             },
             onAddBlossomLink = {
                 showUploadPanel = false
@@ -220,6 +240,35 @@ fun MediaGalleryScreen(
                 onOpenBlossomSettings()
             },
             onDismiss = { showUploadPanel = false },
+        )
+    }
+
+    if (showDownloadLinkedSheet) {
+        LinkedMediaDownloaderSheet(
+            downloadState = downloadState,
+            servers = state.servers,
+            selectedServer = state.selectedServer,
+            onUrlChange = viewModel::setDownloadUrl,
+            onProbe = viewModel::probeLinkedMedia,
+            onSelectMediaType = viewModel::setDownloadMediaType,
+            onSelectVideoFormat = viewModel::setDownloadVideoFormat,
+            onSelectAudioFormat = viewModel::setDownloadAudioFormat,
+            onSelectVideoQuality = viewModel::setDownloadVideoQuality,
+            onSelectAudioQuality = viewModel::setDownloadAudioQuality,
+            onSelectSpecificFormat = viewModel::selectSpecificFormat,
+            onSelectServer = viewModel::selectServer,
+            onStartDownload = {
+                viewModel.startDownloadAndUpload {
+                    showDownloadLinkedSheet = false
+                    viewModel.resetDownloadSheet()
+                }
+            },
+            onCancelDownload = viewModel::cancelLinkedDownload,
+            onUpdateEngine = viewModel::updateYtDlpEngine,
+            onDismiss = {
+                showDownloadLinkedSheet = false
+                viewModel.resetDownloadSheet()
+            },
         )
     }
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">T-Post</string>
+    <string name="share_download_media_label">Download to T-Post Blossom</string>
     <!-- Stealth / Notepad disguise: the launcher label when the front is on. -->
     <string name="notepad_name">Notepad</string>
 </resources>

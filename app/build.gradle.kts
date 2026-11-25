@@ -203,6 +203,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+// Small build hosts (2 GiB, no swap) cannot hold the Gradle daemon *and* a
+// default-512m forked javac at the same time — the pair gets OOM-killed mid
+// `compileDirectReleaseJavaWithJavac`. Generated Java (Hilt/KSP/Room) compiles
+// comfortably in 320m.
+tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
+    options.forkOptions.memoryMaximumSize = "320m"
+}
+
     kotlinOptions {
         jvmTarget = "17"
     }

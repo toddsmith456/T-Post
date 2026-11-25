@@ -64,14 +64,39 @@ object MastodonBridgeParser {
             val permalink = st.str("url")?.takeIf { it.startsWith("http") } ?: handle.canonicalUrl
 
             val images = LinkedHashSet<String>()
+            val videos = mutableListOf<BridgeVideoAttachment>()
             val mediaArr = st["media_attachments"] as? JsonArray
             if (mediaArr != null) {
                 for (m in mediaArr) {
                     val mObj = m as? JsonObject ?: continue
                     val type = mObj.str("type").orEmpty().lowercase()
-                    if (type == "image" || type == "gifv") {
-                        val url = mObj.str("url") ?: mObj.str("preview_url")
-                        if (!url.isNullOrBlank() && url.startsWith("http")) images += url
+                    val preview = mObj.str("preview_url")?.takeIf { it.startsWith("http") }
+                    when (type) {
+                        "image" -> {
+                            val url = mObj.str("url") ?: preview
+                            if (!url.isNullOrBlank() && url.startsWith("http")) images += url
+                        }
+                        // Mastodon serves `video` and `gifv` as a plain MP4, so no
+                        // yt-dlp round-trip is needed — but it is a video, not a
+                        // photo, and used to be dropped (video) or flattened to
+                        // its poster (gifv).
+                        "video", "gifv", "audio" -> {
+                            val url = mObj.str("url")?.takeIf { it.startsWith("http") }
+                            if (url != null) {
+                                val meta = mObj["meta"] as? JsonObject
+                                val original = meta?.get("original") as? JsonObject
+                                videos += BridgeVideoAttachment(
+                                    directUrl = url,
+                                    pageUrl = permalink,
+                                    thumbnailUrl = preview,
+                                    durationSeconds = (meta?.numDouble("duration"))?.toLong(),
+                                    width = original?.numInt("width") ?: meta?.numInt("width"),
+                                    height = original?.numInt("height") ?: meta?.numInt("height"),
+                                )
+                            } else if (preview != null) {
+                                images += preview
+                            }
+                        }
                     }
                 }
             }
@@ -95,6 +120,7 @@ object MastodonBridgeParser {
                         text = contentText,
                         urls = urls.toList(),
                         imageUrls = images.toList(),
+                        videos = videos.toList(),
                     )
                 }
                 continue
@@ -111,6 +137,7 @@ object MastodonBridgeParser {
                 contentWarning = cw,
                 permalinkUrl = permalink,
                 imageUrls = images.toList(),
+                videos = videos.toList(),
             )
             if (post.hasPublishableContent) {
                 topPostsById[statusId] = post
@@ -130,6 +157,7 @@ object MastodonBridgeParser {
                     text = bestReply.text,
                     extractedUrls = bestReply.urls,
                     imageUrls = bestReply.imageUrls,
+                    videos = bestReply.videos,
                     isExplicitlyPinned = true,
                 )
                 if (comment.hasPublishableContent) post.copy(pinnedComment = comment) else post
@@ -243,6 +271,7 @@ object MastodonBridgeParser {
         val text: String,
         val urls: List<String>,
         val imageUrls: List<String>,
+        val videos: List<BridgeVideoAttachment> = emptyList(),
     )
 
     private fun extractXmlTag(xml: String, tag: String): String? {
@@ -276,4 +305,10 @@ object MastodonBridgeParser {
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+    private fun JsonObject.numInt(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt()
+
+    private fun JsonObject.numDouble(key: String): Double? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
 }

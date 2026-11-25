@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package social.tbone.media
 
 import android.content.Context
@@ -20,6 +22,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -145,7 +148,7 @@ object MediaProcessor {
         val sourceHeight = withContext(Dispatchers.IO) { videoHeightOf(context, sourceUri) }
         val transcoded = if (VideoUploadPolicy.needsTranscode(sourceHeight)) {
             try {
-                transcodeVideo(context, sourceUri)
+                transcodeVideo(context, sourceUri, VideoUploadPolicy.PROFILE_MANUAL)
             } catch (cancelled: CancellationException) {
                 sourceCopy?.delete()
                 throw cancelled
@@ -488,9 +491,14 @@ object MediaProcessor {
         }
     }.getOrDefault(0)
 
-    private suspend fun transcodeVideo(context: Context, uri: Uri): File? {
+    private suspend fun transcodeVideo(
+        context: Context,
+        uri: Uri,
+        profile: VideoCompressionProfile = VideoUploadPolicy.PROFILE_MANUAL,
+        durationSeconds: Long = 0L,
+    ): File? {
         val out = File(context.cacheDir, "tbone_video_comp_${System.currentTimeMillis()}.mp4")
-        val presentation = Presentation.createForHeight(VIDEO_TARGET_HEIGHT)
+        val presentation = Presentation.createForHeight(profile.maxHeight)
         val effects = Effects(emptyList(), listOf(presentation))
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(uri))
             .setEffects(effects)
@@ -499,34 +507,245 @@ object MediaProcessor {
         val sequence = EditedMediaItemSequence(edited)
         val composition = Composition.Builder(sequence).build()
 
+        // A bitrate derived from the byte budget is what makes a 50 MB cap a
+        // promise rather than a hope: the encoder is told how many bits per
+        // second it may spend, instead of Media3's default guess.
+        val targetBitrate = profile.targetBitrateKbps(durationSeconds) * 1000
+        val defaultEncoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(
+                VideoEncoderSettings.Builder()
+                    .setBitrate(targetBitrate)
+                    .build(),
+            )
+            .build()
+        val encoderFactory = object : Codec.EncoderFactory {
+            override fun createForVideoEncoding(inputFormat: Format): Codec =
+                defaultEncoderFactory.createForVideoEncoding(inputFormat)
+
+            override fun createForAudioEncoding(inputFormat: Format): Codec =
+                defaultEncoderFactory.createForAudioEncoding(
+                    inputFormat.buildUpon().setAverageBitrate(VideoUploadPolicy.AUDIO_KBPS * 1000).build(),
+                )
+
+            override fun audioNeedsEncoding(): Boolean = true
+
+            override fun videoNeedsEncoding(): Boolean = true
+        }
+
         return suspendCancellableCoroutine { cont ->
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
                 .setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    cont.resume(out)
-                }
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        if (cont.isActive) cont.resume(out) else out.delete()
+                    }
 
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException,
-                ) {
-                    Timber.w(exportException, "video transcode failed")
-                    out.delete()
-                    cont.resumeWithException(exportException)
-                }
-            })
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException,
+                    ) {
+                        Timber.w(exportException, "video transcode failed")
+                        out.delete()
+                        if (cont.isActive) cont.resumeWithException(exportException)
+                    }
+                })
                 .build()
             runCatching {
                 transformer.start(composition, out.absolutePath)
             }.onFailure {
-                cont.resumeWithException(it)
+                out.delete()
+                if (cont.isActive) cont.resumeWithException(it)
             }
-            cont.invokeOnCancellation { transformer.cancel() }
+            cont.invokeOnCancellation {
+                transformer.cancel()
+                out.delete()
+            }
         }
     }
+
+    /**
+     * Prepares a bridged video: 360p, and a **hard 50 MB** ceiling on the bytes
+     * that actually get uploaded.
+     *
+     * Bridges run unattended on a schedule, so unlike a hand-picked upload there
+     * is nobody to answer "this file is too big?". The pipeline therefore always
+     * tries to produce something legal:
+     *  1. re-encode at 360p with a bitrate derived from the 50 MB budget;
+     *  2. if that is still over budget, re-encode again at a lower bitrate;
+     *  3. if the source is already small and short enough, ship it untouched.
+     *
+     * Returns `null` only when nothing usable could be produced — the caller then
+     * skips the video and still publishes the post's text.
+     *
+     * @param durationSeconds source length, used to size the bitrate. Pass 0 when
+     *   unknown; the profile's fallback bitrate is used instead.
+     */
+    suspend fun prepareBridgedVideo(
+        context: Context,
+        uri: Uri,
+        durationSeconds: Long = 0L,
+        profile: VideoCompressionProfile = VideoUploadPolicy.PROFILE_BRIDGE,
+    ): PreparedMedia? = withContext(Dispatchers.IO) {
+        val sourceSize = sourceSizeOf(context, uri)
+        val (sourceMime, sourceExtension) = videoSourceType(context, uri)
+        val sourceHeight = videoHeightOf(context, uri)
+        val effectiveDuration = durationSeconds.takeIf { it > 0L }
+            ?: videoDurationSecondsOf(context, uri)
+
+        // Re-encoding drops the source's EXIF/metadata and is required whenever
+        // the clip is tall or too large. A small, already-360p file is uploaded
+        // as-is — re-encoding it would only add generation loss.
+        val needsWork = needsBridgeTranscode(sourceHeight, sourceSize, profile)
+        if (!needsWork) {
+            val copy = copyVideoToCache(context, uri, sourceExtension) ?: return@withContext null
+            return@withContext PreparedMedia(copy, sourceMime, sourceExtension)
+        }
+
+        var best: File? = null
+        val bitrateLadder = buildList {
+            add(profile.targetBitrateKbps(effectiveDuration))
+            add(profile.targetBitrateKbps(effectiveDuration) / 2)
+            add(VideoUploadPolicy.MIN_VIDEO_KBPS)
+        }.distinct()
+        for (kbps in bitrateLadder) {
+            val encoded = try {
+                transcodeVideoWithBitrate(context, uri, profile, effectiveDuration, kbps)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.w(error, "bridged video transcode failed at %d kbps", kbps)
+                null
+            } ?: continue
+            if (encoded.length() > 0L && (best == null || encoded.length() < best!!.length())) {
+                best?.delete()
+                best = encoded
+            } else {
+                encoded.delete()
+            }
+            if (best != null && best!!.length() <= profile.maxBytes) break
+        }
+
+        val winner = best
+        if (winner != null && winner.length() <= profile.maxBytes) {
+            return@withContext PreparedMedia(winner, VIDEO_MIME, VIDEO_EXT)
+        }
+        winner?.delete()
+
+        // Nothing fit. A source that is already small enough is still better
+        // than no video at all.
+        if (sourceSize in 1..profile.maxBytes) {
+            val copy = copyVideoToCache(context, uri, sourceExtension) ?: return@withContext null
+            if (copy.length() <= profile.maxBytes) return@withContext PreparedMedia(copy, sourceMime, sourceExtension)
+            copy.delete()
+        }
+        Timber.w(
+            "bridged video exceeds the %d MB budget after compression; skipping it",
+            profile.maxMegabytes,
+        )
+        null
+    }
+
+    /** True when a bridged source must be re-encoded before it can be uploaded. */
+    private fun needsBridgeTranscode(
+        sourceHeight: Int,
+        sourceSize: Long,
+        profile: VideoCompressionProfile,
+    ): Boolean = sourceHeight <= 0 ||
+        sourceHeight > profile.maxHeight ||
+        sourceSize <= 0L ||
+        sourceSize > profile.maxBytes
+
+    /** [transcodeVideo] with an explicit video bitrate, used by the bridge budget ladder. */
+    private suspend fun transcodeVideoWithBitrate(
+        context: Context,
+        uri: Uri,
+        profile: VideoCompressionProfile,
+        durationSeconds: Long,
+        videoBitrateKbps: Int,
+    ): File? {
+        val out = File(context.cacheDir, "tbone_bridge_video_${System.currentTimeMillis()}.mp4")
+        val effects = Effects(emptyList(), listOf(Presentation.createForHeight(profile.maxHeight)))
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(uri))
+            .setEffects(effects)
+            .setRemoveAudio(false)
+            .build()
+        val composition = Composition.Builder(EditedMediaItemSequence(edited)).build()
+
+        val defaultEncoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(
+                VideoEncoderSettings.Builder().setBitrate(videoBitrateKbps * 1000).build(),
+            )
+            .build()
+        val encoderFactory = object : Codec.EncoderFactory {
+            override fun createForVideoEncoding(inputFormat: Format): Codec =
+                defaultEncoderFactory.createForVideoEncoding(inputFormat)
+
+            // Media3 1.4 has no AudioEncoderSettings; the bitrate is set on the
+            // requested audio Format instead.
+            override fun createForAudioEncoding(inputFormat: Format): Codec =
+                defaultEncoderFactory.createForAudioEncoding(
+                    inputFormat.buildUpon()
+                        .setAverageBitrate(VideoUploadPolicy.AUDIO_KBPS * 1000)
+                        .build(),
+                )
+
+            override fun audioNeedsEncoding(): Boolean = true
+
+            override fun videoNeedsEncoding(): Boolean = true
+        }
+
+        return suspendCancellableCoroutine { cont ->
+            val transformer = Transformer.Builder(context)
+                .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+                .setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(encoderFactory)
+                .addListener(
+                    object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            if (cont.isActive) cont.resume(out) else out.delete()
+                        }
+
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException,
+                        ) {
+                            out.delete()
+                            if (cont.isActive) cont.resumeWithException(exportException)
+                        }
+                    },
+                )
+                .build()
+            runCatching { transformer.start(composition, out.absolutePath) }
+                .onFailure {
+                    out.delete()
+                    if (cont.isActive) cont.resumeWithException(it)
+                }
+            cont.invokeOnCancellation {
+                transformer.cancel()
+                out.delete()
+            }
+        }
+    }
+
+    /** Duration of a local video in whole seconds, or 0 when it cannot be read. */
+    private fun videoDurationSecondsOf(context: Context, uri: Uri): Long = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (uri.scheme == "file") {
+                uri.path?.let { retriever.setDataSource(it) }
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L) / 1000L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(0L)
 
     private fun readExifOrientation(context: Context, uri: Uri): Int = runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->

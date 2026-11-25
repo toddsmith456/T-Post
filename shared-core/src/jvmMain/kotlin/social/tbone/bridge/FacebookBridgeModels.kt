@@ -74,6 +74,39 @@ data class FacebookProfileData(
 )
 
 /**
+ * A video attached to a source post or pinned comment.
+ *
+ * Bridges used to publish only the video's **poster frame**, which is why every
+ * bridged clip arrived on Nostr as a still picture. The actual playable media is
+ * carried here instead, so it can be downloaded as video, compressed to 360p /
+ * 50 MB and uploaded as `video/mp4`.
+ *
+ * [pageUrl] is preferred: yt-dlp resolves it to the real stream on any of the
+ * 1,750+ supported sites. [directUrl] is a last-resort direct file. At least one
+ * of the two is always set by the parsers.
+ */
+data class BridgeVideoAttachment(
+    /** Permalink of the video (what gets handed to yt-dlp). */
+    val pageUrl: String? = null,
+    /** Direct `video/mp4` file URL, when the source exposes one without expiring tokens. */
+    val directUrl: String? = null,
+    /** Poster/thumbnail frame, re-hosted on Blossom and attached to the `imeta` tag. */
+    val thumbnailUrl: String? = null,
+    /** Duration when the source reports it, used to size the compression bitrate. */
+    val durationSeconds: Long? = null,
+    /** Width/height when known, so the note carries a correct `dim` tag. */
+    val width: Int? = null,
+    val height: Int? = null,
+) {
+    /** The URL yt-dlp should be given. */
+    val downloadUrl: String?
+        get() = pageUrl?.takeIf { it.startsWith("http") }
+            ?: directUrl?.takeIf { it.startsWith("http") }
+
+    val isUsable: Boolean get() = downloadUrl != null
+}
+
+/**
  * A pinned (or top) comment authored by the same Facebook account as the
  * bridged post (commonly used to share an article link, call-to-action, or
  * follow-up photo in the comments).
@@ -95,11 +128,14 @@ data class FacebookPinnedCommentData(
     val extractedUrls: List<String> = emptyList(),
     /** Image URLs attached to the comment, in display order. */
     val imageUrls: List<String> = emptyList(),
+    /** Videos attached to the comment, in display order. */
+    val videos: List<BridgeVideoAttachment> = emptyList(),
     /** True when Facebook's payload explicitly marked this comment as pinned. */
     val isExplicitlyPinned: Boolean = false,
 ) {
     val hasPublishableContent: Boolean
-        get() = text.isNotBlank() || extractedUrls.isNotEmpty() || imageUrls.isNotEmpty()
+        get() = text.isNotBlank() || extractedUrls.isNotEmpty() ||
+            imageUrls.isNotEmpty() || videos.any { it.isUsable }
 }
 
 /**
@@ -130,15 +166,24 @@ data class FacebookPostData(
     val permalinkUrl: String? = null,
     /** Image URLs attached to the post (album photos or single photo), in display order. */
     val imageUrls: List<String> = emptyList(),
+    /**
+     * Videos attached to the post, in display order.
+     *
+     * A video post's poster frame is **not** listed in [imageUrls]: publishing the
+     * poster as a photo is exactly the bug that turned every bridged clip into a
+     * still picture.
+     */
+    val videos: List<BridgeVideoAttachment> = emptyList(),
     /** Pinned/top comment authored by the same Facebook account, when detected. */
     val pinnedComment: FacebookPinnedCommentData? = null,
 ) {
-    /** True if the post carries any text, shared text, link, or image worth publishing. */
+    /** True if the post carries any text, shared text, link, image or video worth publishing. */
     val hasPublishableContent: Boolean
         get() = text.isNotBlank() ||
             !sharedText.isNullOrBlank() ||
             !linkTitle.isNullOrBlank() ||
-            imageUrls.isNotEmpty()
+            imageUrls.isNotEmpty() ||
+            videos.any { it.isUsable }
 }
 
 /**
@@ -155,8 +200,12 @@ enum class BridgeInitialBackfill(val label: String, val limit: Int) {
     RECENT_ALL("recent (5)", 5),
 }
 
+/** What a [UploadedBridgeMedia] actually is. */
+enum class BridgeMediaKind { IMAGE, VIDEO }
+
 /**
- * Metadata of an image downloaded from Facebook and re-hosted on Blossom.
+ * Metadata of a photo or video downloaded from a social source and re-hosted on
+ * Blossom.
  */
 data class UploadedBridgeMedia(
     val url: String,
@@ -165,7 +214,17 @@ data class UploadedBridgeMedia(
     val sizeBytes: Long = 0L,
     val width: Int? = null,
     val height: Int? = null,
-)
+    /** IMAGE or VIDEO — decides which NIP-92 `imeta` fields are emitted. */
+    val kind: BridgeMediaKind = BridgeMediaKind.IMAGE,
+    /** Playback length for videos, emitted as `duration` in the `imeta` tag. */
+    val durationSeconds: Double? = null,
+    /** Poster frame for a video, emitted as `image` in the same `imeta` tag. */
+    val thumbnailUrl: String? = null,
+    /** Blurhash of the poster frame, when available. */
+    val blurhash: String? = null,
+) {
+    val isVideo: Boolean get() = kind == BridgeMediaKind.VIDEO
+}
 
 /**
  * Outcome of a single sync pass for one Facebook bridge.

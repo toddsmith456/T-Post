@@ -16,6 +16,11 @@
   <launchable type="desktop-id">social.tpost.desktop</launchable>
   <url type="homepage">https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post</url>
   <releases>
+    <release version="0.8.1" date="2026-11-21">
+      <description>
+        <p>Bridged social accounts now publish real videos instead of poster frames: clips are downloaded at 360p, compressed to a hard 50 MB ceiling and uploaded as video/mp4 with NIP-92 video metadata. The linked-media downloader is capped at 720p everywhere to save space.</p>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-11-22">
       <description>
         <p>DBase-powered Linked Media Downloader inside the MEDIA tab (1,750+ sites via yt-dlp + FFmpeg, Video/Audio format &amp; quality picker, Android Share Sheet auto-open, and immediate Blossom upload).</p>

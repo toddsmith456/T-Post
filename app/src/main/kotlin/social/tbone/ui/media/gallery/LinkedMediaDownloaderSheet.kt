@@ -297,7 +297,10 @@ fun LinkedMediaDownloaderSheet(
             val matchingStreams = remember(downloadState.info, downloadState.mediaType) {
                 val all = downloadState.info?.formats.orEmpty()
                 if (downloadState.mediaType == LinkedMediaType.VIDEO) {
-                    all.filter { it.hasVideo }.take(12)
+                    // The 720p ceiling applies to hand-picked streams too, so
+                    // taller ones are not offered at all.
+                    all.filter { it.hasVideo && (it.height ?: 0) <= LinkedVideoQuality.MAX_SUPPORTED_HEIGHT }
+                        .take(12)
                 } else {
                     all.filter { it.hasAudio && !it.hasVideo }.ifEmpty { all.filter { it.hasAudio } }.take(12)
                 }

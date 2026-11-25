@@ -80,7 +80,7 @@ object BlueskyBridgeParser {
             val expandedText = expandTruncatedLinks(rawText, facetUrls)
 
             val embed = postObj["embed"] as? JsonObject
-            val mediaInfo = extractEmbedInfo(embed)
+            val mediaInfo = extractEmbedInfo(embed, permalink)
 
             val replyObj = item["reply"] as? JsonObject
             val recordReply = record["reply"] as? JsonObject
@@ -108,6 +108,8 @@ object BlueskyBridgeParser {
                         text = expandedText.trim(),
                         urls = allUrls.toList(),
                         imageUrls = mediaInfo.imageUrls,
+                        videos = mediaInfo.videos,
+                        permalink = permalink,
                     )
                 }
                 continue
@@ -137,6 +139,7 @@ object BlueskyBridgeParser {
                 linkUrl = mediaInfo.linkUrl,
                 permalinkUrl = permalink,
                 imageUrls = mediaInfo.imageUrls,
+                videos = mediaInfo.videos,
             )
             if (post.hasPublishableContent) {
                 topPostsByUri[uri] = post
@@ -157,6 +160,7 @@ object BlueskyBridgeParser {
                     text = bestReply.text,
                     extractedUrls = bestReply.urls,
                     imageUrls = bestReply.imageUrls,
+                    videos = bestReply.videos,
                     isExplicitlyPinned = true,
                 )
                 if (comment.hasPublishableContent) post.copy(pinnedComment = comment) else post
@@ -185,19 +189,23 @@ object BlueskyBridgeParser {
         val text: String,
         val urls: List<String>,
         val imageUrls: List<String>,
+        val videos: List<BridgeVideoAttachment> = emptyList(),
+        val permalink: String? = null,
     )
 
     private data class EmbedInfo(
         val imageUrls: List<String> = emptyList(),
+        val videos: List<BridgeVideoAttachment> = emptyList(),
         val linkTitle: String? = null,
         val linkUrl: String? = null,
         val quotedAuthor: String? = null,
         val quotedText: String? = null,
     )
 
-    private fun extractEmbedInfo(embed: JsonObject?): EmbedInfo {
+    private fun extractEmbedInfo(embed: JsonObject?, postPermalink: String? = null): EmbedInfo {
         if (embed == null) return EmbedInfo()
         val images = LinkedHashSet<String>()
+        val videos = mutableListOf<BridgeVideoAttachment>()
         var linkTitle: String? = null
         var linkUrl: String? = null
         var quotedAuthor: String? = null
@@ -242,12 +250,34 @@ object BlueskyBridgeParser {
                 parseRecordObj(embed)
             }
             "app.bsky.embed.video#view" -> {
-                embed.str("thumbnail")?.takeIf { it.startsWith("http") }?.let { images += it }
+                // The poster frame used to be uploaded as if it were the post's
+                // photo, which is why bridged Bluesky clips arrived as stills.
+                // The playable stream is an HLS playlist that yt-dlp resolves
+                // from the post's own bsky.app permalink.
+                val poster = embed.str("thumbnail")?.takeIf { it.startsWith("http") }
+                val direct = embed.str("playlist")?.takeIf { it.startsWith("http") }
+                val aspect = embed["aspectRatio"] as? JsonObject
+                val width = aspect?.numInt("width")
+                val height = aspect?.numInt("height")
+                if (postPermalink != null || direct != null) {
+                    videos += BridgeVideoAttachment(
+                        pageUrl = postPermalink,
+                        directUrl = direct,
+                        thumbnailUrl = poster,
+                        width = width,
+                        height = height,
+                    )
+                } else if (poster != null) {
+                    // No post URL and no stream: keep the poster rather than
+                    // dropping the media entirely.
+                    images += poster
+                }
             }
         }
 
         return EmbedInfo(
             imageUrls = images.toList(),
+            videos = videos.toList(),
             linkTitle = linkTitle,
             linkUrl = linkUrl,
             quotedAuthor = quotedAuthor,
@@ -298,4 +328,9 @@ object BlueskyBridgeParser {
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+    private fun JsonObject.numInt(key: String): Int? {
+        val p = this[key] as? JsonPrimitive ?: return null
+        return p.intOrNull ?: p.contentOrNull?.toDoubleOrNull()?.toInt()
+    }
 }

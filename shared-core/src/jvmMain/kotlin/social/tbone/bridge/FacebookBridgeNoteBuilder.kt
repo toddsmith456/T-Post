@@ -67,16 +67,12 @@ object FacebookBridgeNoteBuilder {
             tags += JsonArray(listOf(JsonPrimitive("content-warning"), JsonPrimitive(cw)))
         }
 
-        // NIP-92 imeta tags for every Blossom-hosted image so Nostr clients can
-        // size and verify media cleanly.
+        // NIP-92 imeta tags for every Blossom-hosted attachment so Nostr clients
+        // can size, verify and — for videos — play the media inline. A video's
+        // poster frame travels in the same tag as `image`, never as its own
+        // attachment, so clients show a player instead of a photo.
         for (media in uploadedMedia) {
-            val fields = mutableListOf("imeta", "url ${media.url}", "m ${media.mime}")
-            if (media.sha256.isNotBlank()) fields += "x ${media.sha256}"
-            if (media.sizeBytes > 0L) fields += "size ${media.sizeBytes}"
-            if (media.width != null && media.height != null && media.width > 0 && media.height > 0) {
-                fields += "dim ${media.width}x${media.height}"
-            }
-            tags += JsonArray(fields.map { JsonPrimitive(it) })
+            tags += imetaTag(media)
         }
 
         // NIP-12 hashtag tags extracted from the text.
@@ -158,13 +154,7 @@ object FacebookBridgeNoteBuilder {
         )
 
         for (media in uploadedMedia) {
-            val fields = mutableListOf("imeta", "url ${media.url}", "m ${media.mime}")
-            if (media.sha256.isNotBlank()) fields += "x ${media.sha256}"
-            if (media.sizeBytes > 0L) fields += "size ${media.sizeBytes}"
-            if (media.width != null && media.height != null && media.width > 0 && media.height > 0) {
-                fields += "dim ${media.width}x${media.height}"
-            }
-            tags += JsonArray(fields.map { JsonPrimitive(it) })
+            tags += imetaTag(media)
         }
 
         val seenTags = LinkedHashSet<String>()
@@ -189,5 +179,37 @@ object FacebookBridgeNoteBuilder {
             tags = tags,
             content = content,
         )
+    }
+
+    /**
+     * Builds one NIP-92 `imeta` tag.
+     *
+     * Videos additionally carry `duration` and, when a poster was uploaded,
+     * `image` + `blurhash`. Sending `m video/mp4` is what makes a client render a
+     * player: a video URL announced as `image/jpeg` (the pre-0.9 behaviour, which
+     * uploaded the poster frame) is indistinguishable from a photo.
+     */
+    internal fun imetaTag(media: UploadedBridgeMedia): JsonArray {
+        val fields = mutableListOf("imeta", "url ${media.url}", "m ${media.mime.ifBlank { "image/jpeg" }}")
+        if (media.sha256.isNotBlank()) fields += "x ${media.sha256}"
+        if (media.sizeBytes > 0L) fields += "size ${media.sizeBytes}"
+        if (media.width != null && media.height != null && media.width > 0 && media.height > 0) {
+            fields += "dim ${media.width}x${media.height}"
+        }
+        if (media.isVideo) {
+            val duration = media.durationSeconds
+            if (duration != null && duration > 0.0) {
+                fields += "duration ${formatSeconds(duration)}"
+            }
+            media.thumbnailUrl?.takeIf { it.startsWith("http") }?.let { fields += "image $it" }
+            media.blurhash?.takeIf { it.isNotBlank() }?.let { fields += "blurhash $it" }
+        }
+        return JsonArray(fields.map { JsonPrimitive(it) })
+    }
+
+    /** One decimal at most, and `12` rather than `12.0` — some clients reject the latter. */
+    private fun formatSeconds(seconds: Double): String {
+        val rounded = kotlin.math.round(seconds * 10.0) / 10.0
+        return if (rounded % 1.0 == 0.0) rounded.toLong().toString() else rounded.toString()
     }
 }

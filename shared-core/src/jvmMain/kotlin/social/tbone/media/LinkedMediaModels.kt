@@ -54,25 +54,48 @@ enum class LinkedAudioFormat(
     }
 }
 
-/** Target maximum video height (yt-dlp merges best matching audio automatically). */
+/**
+ * Target maximum video height (yt-dlp merges best matching audio automatically).
+ *
+ * **720p is the ceiling for every download.** Higher streams cost 3–8× the bytes
+ * for a difference most people never see on a phone, and every file here ends up
+ * on a Blossom server owned by the user. There is deliberately no 1080p/1440p/4K
+ * option: [MAX_SUPPORTED_HEIGHT] is enforced by the UI, by
+ * [LinkedMediaInfo.availableHeights], and again inside
+ * [LinkedMediaCommandBuilder], so no code path can request more.
+ */
 @Serializable
 enum class LinkedVideoQuality(
     val id: String,
     val label: String,
     val maxHeight: Int?,
 ) {
-    BEST("best", "Best", null),
-    P2160("2160p", "2160p (4K)", 2160),
-    P1440("1440p", "1440p", 1440),
-    P1080("1080p", "1080p", 1080),
+    BEST("best", "Best (720p max)", 720),
     P720("720p", "720p", 720),
     P480("480p", "480p", 480),
-    P360("360p", "360p", 360),
+    P360("360p", "360p (smallest)", 360),
     ;
 
     companion object {
-        fun fromId(id: String?): LinkedVideoQuality =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: BEST
+        /** Hard ceiling for any download, in pixels of height. */
+        const val MAX_SUPPORTED_HEIGHT: Int = 720
+
+        /** Quality used for bridged-account media: small, fast, unattended. */
+        val BRIDGE: LinkedVideoQuality = P360
+
+        /** Ids that existed before the 720p ceiling and must degrade gracefully. */
+        private val LEGACY_IDS = setOf("1080p", "1440p", "2160p", "4320p", "4k")
+
+        fun fromId(id: String?): LinkedVideoQuality {
+            val raw = id?.trim().orEmpty()
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) }?.let { return it }
+            if (LEGACY_IDS.any { it.equals(raw, ignoreCase = true) }) return P720
+            return BEST
+        }
+
+        /** Clamps an arbitrary requested height to [MAX_SUPPORTED_HEIGHT]. */
+        fun clampHeight(requested: Int?): Int =
+            (requested ?: MAX_SUPPORTED_HEIGHT).coerceIn(1, MAX_SUPPORTED_HEIGHT)
     }
 }
 
@@ -154,8 +177,23 @@ data class LinkedMediaInfo(
         get() = formats
             .filter { it.hasVideo && (it.height ?: 0) > 0 }
             .mapNotNull { it.height }
+            // The 720p ceiling applies to what the picker offers, not just to
+            // what the command builder will accept.
+            .filter { it <= LinkedVideoQuality.MAX_SUPPORTED_HEIGHT }
             .distinct()
             .sortedDescending()
+
+    /** Every height the source actually has, including ones above the ceiling. */
+    val allHeights: List<Int>
+        get() = formats
+            .filter { it.hasVideo && (it.height ?: 0) > 0 }
+            .mapNotNull { it.height }
+            .distinct()
+            .sortedDescending()
+
+    /** True when the source has anything taller than the 720p ceiling. */
+    val hasStreamsAboveCap: Boolean
+        get() = allHeights.any { it > LinkedVideoQuality.MAX_SUPPORTED_HEIGHT }
 
     val formattedDuration: String?
         get() {
@@ -178,8 +216,27 @@ data class LinkedMediaDownloadRequest(
     val videoQuality: LinkedVideoQuality = LinkedVideoQuality.BEST,
     val audioQuality: LinkedAudioQuality = LinkedAudioQuality.BEST,
     val explicitFormatId: String? = null,
+    /**
+     * Height of [explicitFormatId] as reported by the probe. Required to honour
+     * the 720p ceiling for hand-picked streams, whose ids carry no height.
+     */
+    val explicitFormatHeight: Int? = null,
     val targetBlossomServer: String? = null,
-)
+) {
+    companion object {
+        /**
+         * The unattended-media request used by Social Bridges: 360p MP4, merged
+         * with the smallest audio stream, so the file is small *before* any
+         * compression runs.
+         */
+        fun forBridge(url: String): LinkedMediaDownloadRequest = LinkedMediaDownloadRequest(
+            url = url,
+            mediaType = LinkedMediaType.VIDEO,
+            videoFormat = LinkedVideoFormat.MP4,
+            videoQuality = LinkedVideoQuality.BRIDGE,
+        )
+    }
+}
 
 /** Live stage of a linked-media download → Blossom upload pipeline. */
 sealed class LinkedMediaDownloadStage {

@@ -38,12 +38,12 @@ class LinkedMediaDownloaderTest {
     }
 
     @Test
-    fun buildCliArgs_videoMp41080pWithTorProxy() {
+    fun buildCliArgs_videoMp4720pWithTorProxy() {
         val req = LinkedMediaDownloadRequest(
             url = "https://www.youtube.com/watch?v=test123",
             mediaType = LinkedMediaType.VIDEO,
             videoFormat = LinkedVideoFormat.MP4,
-            videoQuality = LinkedVideoQuality.P1080,
+            videoQuality = LinkedVideoQuality.P720,
         )
         val args = LinkedMediaCommandBuilder.buildCliArgs(
             request = req,
@@ -58,7 +58,7 @@ class LinkedMediaDownloaderTest {
         assertTrue(args.contains("mp4"))
         val fIdx = args.indexOf("-f")
         assertTrue(fIdx >= 0)
-        assertTrue(args[fIdx + 1].contains("[height<=1080]"))
+        assertTrue(args[fIdx + 1].contains("[height<=720]"))
         assertEquals("https://www.youtube.com/watch?v=test123", args.last())
     }
 
@@ -105,10 +105,14 @@ class LinkedMediaDownloaderTest {
         assertEquals("T-Post Channel", info.uploader)
         assertEquals("3:05", info.formattedDuration)
         assertEquals("YouTube", info.providerName)
-        assertEquals(listOf(1080, 720), info.availableHeights)
+        // 1080p is still parsed (so the UI can say "higher streams exist") but
+        // the picker only offers what the 720p ceiling allows.
+        assertEquals(listOf(720), info.availableHeights)
+        assertEquals(listOf(1080, 720), info.allHeights)
         assertEquals(3, info.formats.size)
         assertTrue(info.formats.first().displayLabel.contains("1080p60"))
         assertTrue(info.formats.first().displayLabel.contains("+audio"))
+        assertTrue(info.hasStreamsAboveCap)
     }
 
     @Test
@@ -121,5 +125,95 @@ class LinkedMediaDownloaderTest {
             "track.mp3",
             LinkedMediaCommandBuilder.sanitizeDisplayFilename("track.mp3", "mp3"),
         )
+    }
+    @Test
+    fun videoQuality_isCappedAt720pAndLegacyIdsDegrade() {
+        // 720p is the product ceiling: there is no 1080p/1440p/4K option at all.
+        assertFalse(LinkedVideoQuality.entries.any { (it.maxHeight ?: 0) > 720 })
+        assertEquals(LinkedVideoQuality.P720, LinkedVideoQuality.fromId("1080p"))
+        assertEquals(LinkedVideoQuality.P720, LinkedVideoQuality.fromId("2160p"))
+        assertEquals(LinkedVideoQuality.BEST, LinkedVideoQuality.fromId("nonsense"))
+        assertEquals(720, LinkedVideoQuality.clampHeight(null))
+        assertEquals(720, LinkedVideoQuality.clampHeight(2160))
+        assertEquals(360, LinkedVideoQuality.clampHeight(360))
+    }
+
+    @Test
+    fun buildVideoFormatSelector_neverExceedsTheCapEvenWithRemovedQuality() {
+        val selector = LinkedMediaCommandBuilder.buildVideoFormatSelector(
+            quality = LinkedVideoQuality.BEST,
+            format = LinkedVideoFormat.MP4,
+        )
+        assertTrue(selector.contains("[height<=720]"))
+        assertFalse(selector.contains("height<=1080"))
+        assertFalse(selector.contains("height<=2160"))
+    }
+
+    @Test
+    fun buildCliArgs_dropsExplicitStreamAbove720p() {
+        val request = LinkedMediaDownloadRequest(
+            url = "https://www.youtube.com/watch?v=test123",
+            mediaType = LinkedMediaType.VIDEO,
+            videoFormat = LinkedVideoFormat.MP4,
+            videoQuality = LinkedVideoQuality.BEST,
+            explicitFormatId = "137",
+            explicitFormatHeight = 1080,
+        )
+        val args = LinkedMediaCommandBuilder.buildCliArgs(
+            request = request,
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+        )
+        val fIdx = args.indexOf("-f")
+        assertTrue(fIdx >= 0)
+        // The 1080p stream id is discarded, and the capped auto selector is used.
+        assertFalse(args[fIdx + 1].startsWith("137"))
+        assertTrue(args[fIdx + 1].contains("[height<=720]"))
+    }
+
+    @Test
+    fun buildCliArgs_keepsExplicitStreamAtOrBelow720p() {
+        val request = LinkedMediaDownloadRequest(
+            url = "https://www.youtube.com/watch?v=test123",
+            mediaType = LinkedMediaType.VIDEO,
+            videoFormat = LinkedVideoFormat.MP4,
+            videoQuality = LinkedVideoQuality.P720,
+            explicitFormatId = "22",
+            explicitFormatHeight = 720,
+        )
+        val args = LinkedMediaCommandBuilder.buildCliArgs(
+            request = request,
+            outputTemplate = "/tmp/%(title)s.%(ext)s",
+        )
+        val fIdx = args.indexOf("-f")
+        assertTrue(args[fIdx + 1].startsWith("22+bestaudio"))
+    }
+
+    @Test
+    fun availableHeights_hidesStreamsAboveTheCap() {
+        val info = LinkedMediaInfo(
+            url = "https://example.com/v",
+            title = "clip",
+            formats = listOf(
+                LinkedMediaFormatOption(formatId = "1", ext = "mp4", height = 1080, vcodec = "avc1", acodec = "none"),
+                LinkedMediaFormatOption(formatId = "2", ext = "mp4", height = 720, vcodec = "avc1", acodec = "none"),
+                LinkedMediaFormatOption(formatId = "3", ext = "mp4", height = 360, vcodec = "avc1", acodec = "none"),
+            ),
+        )
+        assertEquals(listOf(720, 360), info.availableHeights)
+        assertEquals(listOf(1080, 720, 360), info.allHeights)
+        assertTrue(info.hasStreamsAboveCap)
+    }
+
+    @Test
+    fun bridgeRequest_is360pMp4() {
+        val request = LinkedMediaDownloadRequest.forBridge("https://bsky.app/profile/a.b/post/1")
+        assertEquals(LinkedVideoQuality.P360, request.videoQuality)
+        assertEquals(LinkedVideoFormat.MP4, request.videoFormat)
+        assertEquals(LinkedMediaType.VIDEO, request.mediaType)
+        val selector = LinkedMediaCommandBuilder.buildVideoFormatSelector(
+            quality = request.videoQuality,
+            format = request.videoFormat,
+        )
+        assertTrue(selector.contains("[height<=360]"))
     }
 }

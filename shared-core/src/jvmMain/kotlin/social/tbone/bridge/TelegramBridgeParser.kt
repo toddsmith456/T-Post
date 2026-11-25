@@ -53,6 +53,24 @@ object TelegramBridgeParser {
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
     )
 
+    /** `<video src="...">` inside a `tgme_widget_message_video_player` block. */
+    private val VIDEO_SRC_REGEX = Regex(
+        """<video[^>]*src=["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Poster frame of a Telegram video (`tgme_widget_message_video_thumb`). */
+    private val VIDEO_THUMB_REGEX = Regex(
+        """tgme_widget_message_video_thumb[^>]*style=["'][^"']*background-image:\s*url\(\s*['"]?([^'")\s]+)['"]?\s*\)""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+
+    /** `mm:ss` / `h:mm:ss` duration badge on a Telegram video. */
+    private val VIDEO_DURATION_REGEX = Regex(
+        """class=["'][^"']*message_video_duration[^"']*["'][^>]*>\s*([0-9:]{3,8})\s*<""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val LINK_PREVIEW_HREF_REGEX = Regex(
         """<a[^>]*class=["'][^"']*tgme_widget_message_link_preview[^"']*["'][^>]*href=["']([^"']+)["']""",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
@@ -114,6 +132,24 @@ object TelegramBridgeParser {
                 if (url.startsWith("http")) images += url
             }
 
+            // Telegram video posts used to bridge as their poster frame only.
+            val videos = mutableListOf<BridgeVideoAttachment>()
+            val videoSrc = VIDEO_SRC_REGEX.find(chunk)?.groupValues?.getOrNull(1)
+                ?.let(FacebookHtmlParser::unescapeHtml)?.trim()?.takeIf { it.startsWith("http") }
+            if (videoSrc != null) {
+                val thumb = VIDEO_THUMB_REGEX.find(chunk)?.groupValues?.getOrNull(1)
+                    ?.let(FacebookHtmlParser::unescapeHtml)?.trim()?.takeIf { it.startsWith("http") }
+                val duration = VIDEO_DURATION_REGEX.find(chunk)?.groupValues?.getOrNull(1)
+                    ?.let(::parseClockSeconds)
+                videos += BridgeVideoAttachment(
+                    directUrl = videoSrc,
+                    thumbnailUrl = thumb,
+                    durationSeconds = duration,
+                )
+                // The poster is no longer a stand-alone photo attachment.
+                if (thumb != null) images.remove(thumb)
+            }
+
             val linkUrl = LINK_PREVIEW_HREF_REGEX.find(chunk)?.groupValues?.getOrNull(1)
                 ?.let(FacebookHtmlParser::unescapeHtml)?.trim()?.takeIf { it.startsWith("http") }
             val linkTitle = LINK_PREVIEW_TITLE_REGEX.find(chunk)?.groupValues?.getOrNull(1)
@@ -133,6 +169,7 @@ object TelegramBridgeParser {
                 linkUrl = linkUrl,
                 permalinkUrl = permalink,
                 imageUrls = images.toList(),
+                videos = videos.toList(),
             )
             if (post.hasPublishableContent) {
                 posts += post
@@ -204,6 +241,13 @@ object TelegramBridgeParser {
 
     private fun stripTagsClean(html: String): String =
         FacebookHtmlParser.unescapeHtml(html.replace(Regex("""<[^>]+>"""), "")).trim()
+
+    /** `"1:23"` / `"1:02:03"` → seconds. */
+    private fun parseClockSeconds(raw: String?): Long? {
+        val parts = raw?.trim()?.split(':')?.mapNotNull { it.toLongOrNull() } ?: return null
+        if (parts.isEmpty()) return null
+        return parts.fold(0L) { acc, part -> acc * 60L + part }
+    }
 
     private fun parseIsoSeconds(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null

@@ -1,0 +1,8 @@
+v0.8.1 — Bridged Videos Are Real Videos + 720p Download Ceiling:
+• Fixed: bridged Facebook / Bluesky / Mastodon / Telegram accounts no longer bridge videos as still pictures — posts now carry a real, playable video
+• Bridged videos are downloaded at 360p and compressed to a hard 50 MB ceiling before upload (unattended syncs stay small and reliable)
+• Videos upload as video/mp4 with full NIP-92 video metadata (mime, dimensions, duration, poster frame) so Nostr clients show a player
+• Mastodon video/gifv attachments and Telegram video messages are now bridged as video (previously dropped or flattened to their poster)
+• Video download quality is now capped at 720p everywhere — 1080p / 1440p / 4K options removed to save space and bandwidth
+• Exact-stream picker only offers streams at or below 720p; saved 1080p+ preferences safely fall back to 720p
+• yt-dlp now prefers the smallest stream at a given resolution (-S res:<cap>,+size)

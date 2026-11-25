@@ -60,6 +60,28 @@ object FacebookHtmlParser {
         """([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     )
 
+    /**
+     * GraphQL keys that carry a playable Facebook video URL, best first. These
+     * are short-lived signed URLs, so they are a bonus rather than the primary
+     * path — the post permalink is handed to yt-dlp either way.
+     */
+    private val FIRST_VIDEO_URL_KEYS = listOf(
+        "browser_native_hd_url",
+        "browser_native_sd_url",
+        "playable_url_quality_hd",
+        "playable_url",
+        "video_url",
+        "videoUrl",
+    )
+
+    /** GraphQL keys that carry a video's poster frame. */
+    private val FIRST_VIDEO_POSTER_KEYS = listOf(
+        "preferred_thumbnail",
+        "thumbnailImage",
+        "thumbnail",
+        "previewImage",
+    )
+
     private val INLINE_URL_REGEX = Regex(
         """https?://[^\s<>"'\u0000-\u001F]+""",
         RegexOption.IGNORE_CASE,
@@ -109,6 +131,23 @@ object FacebookHtmlParser {
                 attached?.str("photoURL")?.trim()?.takeIf { it.startsWith("http") }?.let { images += it }
             }
 
+            // The page plugin exposes no per-post permalink, so a video can only
+            // be bridged when the payload carries a direct playback URL.
+            val pluginVideoUrl = FIRST_VIDEO_URL_KEYS.firstNotNullOfOrNull { key ->
+                obj.str(key)?.trim()?.takeIf { it.startsWith("http") }
+            }
+            val videos = if (pluginVideoUrl != null) {
+                listOf(
+                    BridgeVideoAttachment(
+                        directUrl = pluginVideoUrl,
+                        thumbnailUrl = images.firstOrNull(),
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+            if (videos.isNotEmpty()) images.clear()
+
             val fingerprint = computePostFingerprint(
                 scope = pageId ?: canonicalUrl,
                 postId = null,
@@ -128,6 +167,7 @@ object FacebookHtmlParser {
                 linkDomain = linkDomain,
                 permalinkUrl = canonicalUrl,
                 imageUrls = images.toList(),
+                videos = videos,
             )
             if (post.hasPublishableContent) posts += post
         }
@@ -483,6 +523,9 @@ object FacebookHtmlParser {
         var message: String? = null
         var permalink: String? = node.str("wwwURL") ?: node.str("permalink_url")
         val images = LinkedHashSet<String>()
+        var videoDirectUrl: String? = null
+        var videoPosterUrl: String? = null
+        var videoDeclared = false
 
         walkJsonObjects(node) { d ->
             if (creationTime == null) {
@@ -498,6 +541,20 @@ object FacebookHtmlParser {
                 val msgText = msgObj?.str("text")?.trim()
                 if (!msgText.isNullOrEmpty()) message = msgText
             }
+            // A story that carries a Video node (or a native playback URL) is a
+            // video, not a photo album. Recording that here is what stops the
+            // bridge from uploading the poster frame as the post's picture.
+            if (d.str("__typename").equals("Video", ignoreCase = true)) videoDeclared = true
+            if (videoDirectUrl == null) {
+                videoDirectUrl = FIRST_VIDEO_URL_KEYS.firstNotNullOfOrNull { key ->
+                    d.str(key)?.takeIf { it.startsWith("http") }
+                }
+            }
+            if (videoPosterUrl == null) {
+                videoPosterUrl = FIRST_VIDEO_POSTER_KEYS.firstNotNullOfOrNull { key ->
+                    d.str(key)?.takeIf { it.startsWith("http") }
+                }
+            }
             // Prefer high-res viewer_image / photo_image over small thumbnails.
             // Skip comment attachments when collecting post-level images.
             if (d.str("__typename") != "Comment") {
@@ -508,6 +565,26 @@ object FacebookHtmlParser {
                     }
                 }
             }
+        }
+
+        val videoPermalink = permalink?.takeIf { url ->
+            url.contains("/videos/", ignoreCase = true) || url.contains("/watch", ignoreCase = true)
+        }
+        val isVideo = videoDeclared || videoDirectUrl != null || videoPermalink != null
+        val videos = if (isVideo) {
+            listOf(
+                BridgeVideoAttachment(
+                    pageUrl = videoPermalink ?: permalink,
+                    directUrl = videoDirectUrl,
+                    thumbnailUrl = videoPosterUrl ?: images.firstOrNull(),
+                ),
+            ).filter { it.isUsable }
+        } else {
+            emptyList()
+        }
+        if (videos.isNotEmpty()) {
+            // The poster belongs to the video, not to the photo album.
+            (videoPosterUrl ?: images.firstOrNull())?.let { images.remove(it) }
         }
 
         val sameAuthorComments = mutableListOf<FacebookPinnedCommentData>()
@@ -537,6 +614,7 @@ object FacebookHtmlParser {
             text = text,
             permalinkUrl = permalink ?: canonicalUrl,
             imageUrls = images.toList(),
+            videos = videos,
             pinnedComment = pinnedComment,
         )
     }

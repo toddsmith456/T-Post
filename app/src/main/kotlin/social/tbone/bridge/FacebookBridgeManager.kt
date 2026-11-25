@@ -2,6 +2,7 @@ package social.tbone.bridge
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,11 @@ import social.tbone.db.BlossomBlobEntity
 import social.tbone.db.FacebookBridgeDao
 import social.tbone.db.FacebookBridgeEntity
 import social.tbone.db.FacebookBridgedPostEntity
+import social.tbone.media.AndroidDownloadedMedia
+import social.tbone.media.LinkedMediaDownloadRequest
+import social.tbone.media.LinkedMediaDownloader
 import social.tbone.media.MediaProcessor
+import social.tbone.media.VideoUploadPolicy
 import social.tbone.media.blossom.BlossomClient
 import social.tbone.media.blossom.BlossomServerUrl
 import social.tbone.media.blossom.BlossomUploader
@@ -69,6 +74,7 @@ class FacebookBridgeManager @Inject constructor(
     private val relayPublisher: BridgeRelayPublisher,
     private val alarmScheduler: FacebookBridgeAlarmScheduler,
     private val appSettings: AppSettings,
+    private val linkedMediaDownloader: LinkedMediaDownloader,
 ) {
 
     private val syncLocks = ConcurrentHashMap<Long, Mutex>()
@@ -480,7 +486,7 @@ class FacebookBridgeManager @Inject constructor(
                             append(" + $pinnedCommentsPublished pinned comment${if (pinnedCommentsPublished == 1) "" else "s"}")
                         }
                         if (mediaUploaded > 0) {
-                            append(" ($mediaUploaded photo${if (mediaUploaded == 1) "" else "s"})")
+                            append(" ($mediaUploaded media item${if (mediaUploaded == 1) "" else "s"})")
                         }
                     }
                     pinnedCommentsPublished > 0 && firstFailure == null ->
@@ -921,6 +927,23 @@ class FacebookBridgeManager @Inject constructor(
         val uploadedMedia = mutableListOf<UploadedBridgeMedia>()
         val compress = appSettings.blossomCompress.value
 
+        // Videos are downloaded and re-hosted as real `video/mp4` files. Before
+        // this, only the poster frame was uploaded, so every bridged clip showed
+        // up on Nostr as a still picture.
+        for ((idx, video) in post.videos.withIndex()) {
+            runCatching {
+                uploadBridgeVideoToBlossom(
+                    video = video,
+                    signer = signer,
+                    alt = "Video ${idx + 1} from ${bridge.fbName}",
+                    prefix = "bridge-video",
+                )
+            }.onSuccess { uploaded -> uploadedMedia += uploaded }
+                .onFailure { e ->
+                    Timber.w(e, "fb-bridge: video upload failed for post %s", post.fingerprint)
+                }
+        }
+
         for ((idx, imageUrl) in post.imageUrls.withIndex()) {
             try {
                 val uploaded = uploadRemoteImageToBlossom(
@@ -935,7 +958,9 @@ class FacebookBridgeManager @Inject constructor(
             } catch (e: Exception) {
                 Timber.w(e, "fb-bridge: failed Blossom upload for image %d of post %s", idx, post.fingerprint)
                 // If this was a photo-only post and every image failed, abort so we retry later.
-                if (post.text.isBlank() && post.sharedText.isNullOrBlank() && idx == post.imageUrls.lastIndex && uploadedMedia.isEmpty()) {
+                if (post.text.isBlank() && post.sharedText.isNullOrBlank() &&
+                    post.videos.isEmpty() && idx == post.imageUrls.lastIndex && uploadedMedia.isEmpty()
+                ) {
                     throw e
                 }
             }
@@ -995,6 +1020,20 @@ class FacebookBridgeManager @Inject constructor(
     ): Pair<String, Int> {
         val uploadedMedia = mutableListOf<UploadedBridgeMedia>()
         val compress = appSettings.blossomCompress.value
+
+        for ((idx, video) in comment.videos.withIndex()) {
+            runCatching {
+                uploadBridgeVideoToBlossom(
+                    video = video,
+                    signer = signer,
+                    alt = "Video ${idx + 1} in a comment from ${bridge.fbName}",
+                    prefix = "bridge-comment-video",
+                )
+            }.onSuccess { uploaded -> uploadedMedia += uploaded }
+                .onFailure { e ->
+                    Timber.w(e, "fb-bridge: comment video upload failed")
+                }
+        }
 
         for ((idx, imageUrl) in comment.imageUrls.withIndex()) {
             runCatching {
@@ -1060,6 +1099,148 @@ class FacebookBridgeManager @Inject constructor(
         profileRepository.processEvent(signed)
         return relayPublisher.publish(signed, relays)
     }
+
+    /**
+     * Downloads a bridged video at 360p, compresses it to the 50 MB bridge
+     * budget and uploads it to Blossom as a real `video/mp4`.
+     *
+     * The poster frame, when the source exposes one, is uploaded separately and
+     * referenced from the video's `imeta` tag as `image` — never as a second
+     * attachment, which is what used to make a clip look like a photo.
+     */
+    private suspend fun uploadBridgeVideoToBlossom(
+        video: BridgeVideoAttachment,
+        signer: NostrSigner,
+        alt: String,
+        prefix: String,
+    ): UploadedBridgeMedia {
+        val sourceUrl = video.downloadUrl
+            ?: throw IllegalArgumentException("bridge video has no playable URL")
+
+        // 360p from the source: small before compression even starts.
+        val request = LinkedMediaDownloadRequest.forBridge(sourceUrl)
+        val downloaded = linkedMediaDownloader.download(
+            request = request,
+            knownTitle = null,
+            onProgress = { percent, _, detail ->
+                Timber.v("fb-bridge: video %s %s (%.0f%%)", prefix, detail, percent)
+            },
+        )
+
+        var staged: File? = null
+        try {
+            val prepared = MediaProcessor.prepareBridgedVideo(
+                context = context,
+                uri = Uri.fromFile(downloaded.file),
+                durationSeconds = video.durationSeconds ?: 0L,
+            )
+            val fileToUpload = prepared?.file ?: downloaded.file
+            staged = prepared?.file
+            val mime = prepared?.mime ?: downloaded.mime.ifBlank { "video/mp4" }
+            val ext = prepared?.extension ?: downloaded.extension.ifBlank { "mp4" }
+
+            val sizeBytes = fileToUpload.length()
+            if (sizeBytes > VideoUploadPolicy.BRIDGE_MAX_BYTES) {
+                throw IllegalStateException(
+                    "video is ${sizeBytes / (1024 * 1024)} MB, over the " +
+                        "${VideoUploadPolicy.BRIDGE_MAX_BYTES / (1024 * 1024)} MB bridge limit",
+                )
+            }
+
+            val sha256 = BlossomClient.sha256Hex(fileToUpload)
+            val (width, height) = readVideoDimensions(fileToUpload)
+            val durationSec = video.durationSeconds?.toDouble()
+                ?: readVideoDurationSeconds(fileToUpload)
+
+            val blossomUrl = blossomUploader.upload(
+                file = fileToUpload,
+                mime = mime,
+                preferredServer = null,
+                signer = signer,
+                alt = alt,
+                extension = ext,
+            )
+
+            runCatching {
+                blossomBlobDao.insert(
+                    BlossomBlobEntity(
+                        accountPubkey = signer.pubkey,
+                        url = blossomUrl,
+                        server = serverOf(blossomUrl),
+                        sha256 = sha256,
+                        name = "${prefix}-${System.currentTimeMillis()}.$ext",
+                        mime = mime,
+                        size = sizeBytes,
+                        extension = ext,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+
+            // Poster frame is best-effort: a missing thumbnail must not lose the video.
+            val posterUrl = video.thumbnailUrl
+                ?.takeIf { it.startsWith("http") }
+                ?.let { poster ->
+                    runCatching {
+                        uploadRemoteImageToBlossom(
+                            imageUrl = poster,
+                            signer = signer,
+                            maxBytes = null,
+                            compress = true,
+                            alt = "$alt (poster)",
+                            prefix = "$prefix-poster",
+                        )
+                    }.onFailure { e ->
+                        Timber.w(e, "fb-bridge: video poster upload failed")
+                    }.getOrNull()
+                }
+                ?.url
+
+            return UploadedBridgeMedia(
+                url = blossomUrl,
+                mime = mime,
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+                width = width,
+                height = height,
+                kind = BridgeMediaKind.VIDEO,
+                durationSeconds = durationSec?.takeIf { it > 0.0 },
+                thumbnailUrl = posterUrl,
+            )
+        } finally {
+            runCatching { staged?.delete() }
+            runCatching { downloaded.file.delete() }
+            runCatching { downloaded.workDir.deleteRecursively() }
+        }
+    }
+
+    /** Displayed (rotation-corrected) dimensions of a local video file. */
+    private fun readVideoDimensions(file: File): Pair<Int?, Int?> = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            if (rotation == 90 || rotation == 270) height to width else width to height
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(null to null)
+
+    private fun readVideoDurationSeconds(file: File): Double? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L).let { if (it > 0L) it / 1000.0 else null }
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
 
     private suspend fun uploadRemoteImageToBlossom(
         imageUrl: String,
@@ -1149,8 +1330,13 @@ class FacebookBridgeManager @Inject constructor(
         val text = post.text.ifBlank { post.sharedText.orEmpty() }.ifBlank { post.linkTitle.orEmpty() }
         return if (text.isNotBlank()) {
             text.replace(Regex("""\s+"""), " ").trim().take(140)
-        } else if (post.imageUrls.isNotEmpty()) {
-            "[${post.imageUrls.size} photo${if (post.imageUrls.size == 1) "" else "s"}]"
+        } else if (post.imageUrls.isNotEmpty() || post.videos.isNotEmpty()) {
+            val photos = post.imageUrls.size
+            val vids = post.videos.size
+            buildList {
+                if (vids > 0) add("$vids video${if (vids == 1) "" else "s"}")
+                if (photos > 0) add("$photos photo${if (photos == 1) "" else "s"}")
+            }.joinToString(" + ", prefix = "[", postfix = "]")
         } else {
             "[post]"
         }

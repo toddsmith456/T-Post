@@ -120,10 +120,16 @@ object LinkedMediaCommandBuilder {
             }
 
             LinkedMediaType.VIDEO -> {
+                // The 720p ceiling is enforced here, in the one place that builds
+                // the selector, so no UI path can request a bigger file.
+                val cappedExplicitId = explicitId?.takeIf {
+                    request.explicitFormatHeight == null ||
+                        request.explicitFormatHeight <= LinkedVideoQuality.MAX_SUPPORTED_HEIGHT
+                }
                 val formatSelector = buildVideoFormatSelector(
                     quality = request.videoQuality,
                     format = request.videoFormat,
-                    explicitFormatId = explicitId,
+                    explicitFormatId = cappedExplicitId,
                 )
                 opts += "-f" to formatSelector
                 when (request.videoFormat) {
@@ -136,6 +142,8 @@ object LinkedMediaCommandBuilder {
                     }
                     LinkedVideoFormat.ORIGINAL -> Unit
                 }
+                // Prefer the smaller of two streams at the same height.
+                opts += "-S" to "res:${LinkedVideoQuality.clampHeight(request.videoQuality.maxHeight)},+size"
             }
         }
 
@@ -158,7 +166,12 @@ object LinkedMediaCommandBuilder {
         return argv
     }
 
-    /** Builds the `-f` selector string for video downloads, always merging best audio. */
+    /**
+     * Builds the `-f` selector string for video downloads, always merging best audio.
+     *
+     * [quality] is clamped to [LinkedVideoQuality.MAX_SUPPORTED_HEIGHT] so a stale
+     * saved preference (e.g. the removed `"1080p"` id) can never widen the filter.
+     */
     fun buildVideoFormatSelector(
         quality: LinkedVideoQuality,
         format: LinkedVideoFormat,
@@ -168,7 +181,8 @@ object LinkedMediaCommandBuilder {
             // If user picked a video-only stream ID, merge bestaudio automatically.
             return "$explicitFormatId+bestaudio/$explicitFormatId/best"
         }
-        val heightFilter = quality.maxHeight?.let { "[height<=$it]" }.orEmpty()
+        val cap = LinkedVideoQuality.clampHeight(quality.maxHeight)
+        val heightFilter = "[height<=$cap]"
         return when (format) {
             LinkedVideoFormat.MP4 ->
                 "bestvideo$heightFilter[ext=mp4]+bestaudio[ext=m4a]/" +

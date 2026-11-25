@@ -136,4 +136,106 @@ class FacebookBridgeNoteBuilderTest {
             .map { it[1].jsonPrimitive.content }
         assertEquals(listOf("breaking"), hashtags)
     }
+    @Test
+    fun videoIsPublishedAsVideoNotAsItsPosterFrame() {
+        val post = FacebookPostData(
+            fingerprint = "vid001",
+            createdAtSec = 1_795_000_000L,
+            text = "A clip from the launch",
+            permalinkUrl = "https://www.facebook.com/NASA/videos/42",
+            videos = listOf(
+                BridgeVideoAttachment(
+                    pageUrl = "https://www.facebook.com/NASA/videos/42",
+                    thumbnailUrl = "https://scontent.example.net/poster.jpg",
+                ),
+            ),
+        )
+        val media = listOf(
+            UploadedBridgeMedia(
+                url = "https://blossom.example/c0ffee.mp4",
+                mime = "video/mp4",
+                sha256 = "c0ffee",
+                sizeBytes = 9_000_000L,
+                width = 640,
+                height = 360,
+                kind = BridgeMediaKind.VIDEO,
+                durationSeconds = 42.0,
+                thumbnailUrl = "https://blossom.example/poster.jpg",
+            ),
+        )
+
+        val note = FacebookBridgeNoteBuilder.buildNote(
+            pubkey = dummyPubkey,
+            post = post,
+            uploadedMedia = media,
+            nowSec = 1_795_000_600L,
+        )
+
+        val imeta = note.tags.single { it.first().jsonPrimitive.content == "imeta" }
+            .map { it.jsonPrimitive.content }
+        assertTrue("video mime must be attached", imeta.contains("m video/mp4"))
+        assertTrue(imeta.contains("url https://blossom.example/c0ffee.mp4"))
+        assertTrue(imeta.contains("dim 640x360"))
+        assertTrue(imeta.contains("duration 42"))
+        // The poster rides inside the video's imeta so clients render a player.
+        assertTrue(imeta.contains("image https://blossom.example/poster.jpg"))
+        assertEquals(1, note.tags.count { it.first().jsonPrimitive.content == "imeta" })
+        assertTrue(note.content.contains("https://blossom.example/c0ffee.mp4"))
+        assertEquals(EventKind.TEXT_NOTE, note.kind)
+    }
+
+    @Test
+    fun postWithOnlyAVideoIsPublishable() {
+        val post = FacebookPostData(
+            fingerprint = "vid002",
+            createdAtSec = 1_795_000_000L,
+            videos = listOf(
+                BridgeVideoAttachment(directUrl = "https://cdn.example.net/clip.mp4"),
+            ),
+        )
+        assertTrue(post.hasPublishableContent)
+        // A video with no usable URL is not publishable on its own.
+        val broken = post.copy(videos = listOf(BridgeVideoAttachment(pageUrl = "not-a-url")))
+        assertFalse(broken.hasPublishableContent)
+    }
+
+    @Test
+    fun imetaDurationDropsTheTrailingDecimal() {
+        val whole = FacebookBridgeNoteBuilder.imetaTag(
+            UploadedBridgeMedia(
+                url = "https://blossom.example/v.mp4",
+                mime = "video/mp4",
+                sha256 = "aa",
+                kind = BridgeMediaKind.VIDEO,
+                durationSeconds = 12.0,
+            ),
+        ).map { it.jsonPrimitive.content }
+        assertTrue(whole.contains("duration 12"))
+
+        val fractional = FacebookBridgeNoteBuilder.imetaTag(
+            UploadedBridgeMedia(
+                url = "https://blossom.example/v.mp4",
+                mime = "video/mp4",
+                sha256 = "aa",
+                kind = BridgeMediaKind.VIDEO,
+                durationSeconds = 12.34,
+            ),
+        ).map { it.jsonPrimitive.content }
+        assertTrue(fractional.contains("duration 12.3"))
+    }
+
+    @Test
+    fun imageMediaNeverGetsVideoFields() {
+        val tag = FacebookBridgeNoteBuilder.imetaTag(
+            UploadedBridgeMedia(
+                url = "https://blossom.example/p.jpg",
+                mime = "image/jpeg",
+                sha256 = "bb",
+                durationSeconds = 30.0,
+                thumbnailUrl = "https://blossom.example/other.jpg",
+            ),
+        ).map { it.jsonPrimitive.content }
+        assertFalse(tag.any { it.startsWith("duration ") })
+        assertFalse(tag.any { it.startsWith("image ") })
+    }
 }

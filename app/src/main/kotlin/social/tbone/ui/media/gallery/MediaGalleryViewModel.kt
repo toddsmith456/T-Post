@@ -440,6 +440,9 @@ class MediaGalleryViewModel @Inject constructor(
             videoQuality = dl.videoQuality,
             audioQuality = dl.audioQuality,
             explicitFormatId = dl.selectedFormatId,
+            explicitFormatHeight = dl.selectedFormatId?.let { id ->
+                dl.info?.formats?.firstOrNull { it.formatId == id }?.height
+            },
             targetBlossomServer = preferredServer,
         )
 

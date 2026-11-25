@@ -4,6 +4,58 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] — 2026-11-21
+
+### Fixed — Bridged Accounts Published Videos as Pictures
+
+- **Bridged videos are now real videos.** Facebook, Bluesky, Mastodon and Telegram
+  bridges uploaded only a video's **poster frame**, so every bridged clip arrived
+  on Nostr as a still image. The parsers now carry the playable media
+  (`BridgeVideoAttachment`), the bridge downloads it, compresses it and uploads it
+  as `video/mp4` with a proper NIP-92 `imeta` tag carrying `m video/mp4`,
+  `dim`, `duration` and the poster frame as `image` — so clients render a player.
+  - Mastodon: `video` attachments were dropped entirely and `gifv` was flattened
+    to its poster; both are now bridged as video.
+  - Bluesky: `app.bsky.embed.video#view` contributed only its `thumbnail`; the
+    post permalink is now resolved through yt-dlp instead.
+  - Telegram: `<video src>` / `<video>` poster / duration badge are parsed.
+  - Facebook: stories carrying a `Video` node, a native playback URL or a
+    `/videos/` permalink are bridged as video; a video's poster never lands in
+    the post's photo album any more.
+
+- **Bridged videos have a hard 50 MB ceiling after compression.** New
+  `VideoUploadPolicy.PROFILE_BRIDGE` (360p, 50 MB, `hardByteCap`) encodes with a
+  bitrate derived from the byte budget, retries on a lower bitrate ladder when the
+  first pass overshoots, and never upload bytes above the cap. Because bridge
+  syncs run unattended, a video that cannot fit is skipped instead of failing the
+  whole post — the text still publishes.
+
+- **Bridged videos are downloaded at 360p in the first place**, so the file is
+  already small before any compression runs (`LinkedMediaDownloadRequest.forBridge`).
+
+### Changed — 720p Is Now the Download Ceiling Everywhere
+
+- **Removed the 1080p / 1440p / 2160p (4K) options** from the linked-media
+  downloader. `LinkedVideoQuality` now offers `Best (720p max)`, `720p`, `480p`
+  and `360p`, and `MAX_SUPPORTED_HEIGHT = 720` is enforced in three places: the
+  quality picker, `LinkedMediaInfo.availableHeights`, the exact-stream picker, and
+  `LinkedMediaCommandBuilder` (which discards an explicitly-picked stream above
+  720p and falls back to the capped auto selector).
+- Saved preferences that still hold a removed id (`"1080p"`, `"2160p"`, …)
+  degrade to `720p` instead of failing.
+- yt-dlp now also gets `-S res:<cap>,+size`, so at a given height the smallest
+  stream wins.
+
+### Tests
+
+- `VideoUploadPolicyTest` (new): bridge profile shape, 50 MB ceiling, bitrate
+  sizing across 60 s / 10 min / 4 h clips, unknown-duration fallback.
+- `LinkedMediaDownloaderTest`: 720p cap, legacy id degradation, explicit-stream
+  rejection above the cap, `availableHeights` filtering, bridge 360p preset.
+- `FacebookBridgeNoteBuilderTest`: a video is published as `m video/mp4` with one
+  `imeta` tag, poster attached as `image`, duration formatting, and image media
+  never gaining video fields.
+
 ## [0.8.0] — 2026-11-22
 
 ### Added — DBase-Style Linked Media Downloader → Instant Blossom Upload

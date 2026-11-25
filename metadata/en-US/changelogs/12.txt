@@ -1,0 +1,7 @@
+v0.8.2 — Security Bundle:
+• Fixed a serious flaw: the Desktop and Alpine key vault encrypted every private key with a passphrase published in the app's own source. Existing vaults are re-encrypted automatically on first launch with real key material
+• Vault passphrase now comes from TPOST_VAULT_PASSPHRASE, or a per-install random 0600 key generated on first run
+• If a vault cannot be decrypted the app now refuses to start instead of risking an empty overwrite of your keys
+• Alpine web UI: access token moved out of the URL query string into the fragment; bearer-only auth with constant-time comparison
+• Alpine file uploads are now size-capped and checked against free disk space
+• Legacy PIN hashes are compared in constant time

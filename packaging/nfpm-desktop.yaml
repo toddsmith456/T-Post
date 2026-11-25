@@ -43,7 +43,9 @@ overrides:
       - libsecret-tools
   rpm:
     depends:
-      - java-21-openjdk | java-17-openjdk | jre-headless
+      # RPM has no `a | b` alternative syntax — nFPM rejects it as a malformed
+      # relation. Rich dependencies are the RPM equivalent.
+      - (java-21-openjdk-headless or java-17-openjdk-headless or java-headless)
       - libX11
       - libXext
       - libXrender

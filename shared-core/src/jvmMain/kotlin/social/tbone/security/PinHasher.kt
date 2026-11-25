@@ -29,9 +29,12 @@ object PinHasher {
     }
 
     fun verify(pin: String, stored: String): Boolean {
-        // Legacy SHA-256 (64 hex, no $)
+        // Legacy SHA-256 (64 hex, no *) — compared in constant time like the v1 path.
         if (!stored.contains("$")) {
-            return sha256(pin) == stored
+            return constantTimeEquals(
+                sha256(pin).toByteArray(Charsets.US_ASCII),
+                stored.trim().lowercase().toByteArray(Charsets.US_ASCII),
+            )
         }
         // New format: v1$iter$saltHex$hashHex
         val parts = stored.split("$")

@@ -10,13 +10,16 @@ import social.tbone.platform.desktop.DesktopRelayPublisher
 import social.tbone.platform.desktop.DesktopStoragePaths
 import social.tbone.platform.desktop.DesktopTPostEngine
 import social.tbone.platform.desktop.DesktopTorProxyProvider
+import social.tbone.platform.desktop.DesktopVaultPassphrase
 
 class DesktopAppController(
     val storagePaths: DesktopStoragePaths = DesktopStoragePaths(),
     val torProvider: DesktopTorProxyProvider = DesktopTorProxyProvider(),
     val scheduler: DesktopBackgroundScheduler = DesktopBackgroundScheduler(),
     passphraseProvider: () -> CharArray = {
-        (System.getenv("TPOST_VAULT_PASSPHRASE") ?: "tpost-desktop-local").toCharArray()
+        // 0.8.2: never fall back to the public 0.8.x literal. See
+        // DesktopVaultPassphrase — explicit env var, else a per-install vault.key.
+        DesktopVaultPassphrase.resolve(java.io.File(storagePaths.dataDir)).toCharArray()
     },
     publishOverride: (suspend (Event, List<String>) -> DesktopPublishReport)? = null,
     fetchBridgeOverride: (suspend (BridgePlatform, String) -> FacebookProfileData)? = null,

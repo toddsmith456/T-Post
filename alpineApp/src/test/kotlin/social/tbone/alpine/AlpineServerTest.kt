@@ -74,4 +74,58 @@ class AlpineServerTest {
             assertTrue(post("/api/security/pin/verify", """{"pin":"9876"}""").second.contains("\"ok\":true"))
         }
     }
+
+    /**
+     * 0.8.2 hardened the only auth gate in front of `/api/keys` and
+     * `/api/security/duress-wipe`. Pinned here: the query-string token path is
+     * gone, a wrong bearer is rejected, and the UI no longer receives the token
+     * anywhere except the URL fragment.
+     */
+    @Test
+    fun authIsBearerOnlyAndTokenIsNotServedInThePage() {
+        val paths = DesktopStoragePaths(
+            env = mapOf(
+                "XDG_DATA_HOME" to tmp.newFolder("d2").path,
+                "XDG_CONFIG_HOME" to tmp.newFolder("c2").path,
+                "XDG_CACHE_HOME" to tmp.newFolder("k2").path,
+            ),
+            osName = "Linux",
+            userHome = tmp.root.path,
+        )
+
+        TPostAlpineServer(
+            bindHost = "127.0.0.1",
+            requestedPort = 0,
+            storagePaths = paths,
+            appVersion = "0.8.2-test",
+            authToken = "test-alpine-token",
+            passphraseProvider = { "alpine-test-pass-2".toCharArray() },
+        ).use { srv ->
+            val base = "http://127.0.0.1:${srv.start(startBackgroundLoops = false)}"
+
+            // The old style: token in the query string.
+            client.newCall(Request.Builder().url("$base/api/status?token=test-alpine-token").build())
+                .execute().use { assertEquals(401, it.code) }
+
+            // Wrong bearer token.
+            client.newCall(Request.Builder().url("$base/api/status").header("Authorization", "Bearer nope").build())
+                .execute().use { assertEquals(401, it.code) }
+
+            // Right token, but for a destructive endpoint reached over a query string.
+            client.newCall(
+                Request.Builder().url("$base/api/security/duress-wipe?token=test-alpine-token")
+                    .post("{}".toRequestBody(jsonType)).build(),
+            ).execute().use { assertEquals(401, it.code) }
+
+            // Correct bearer works and the page must not embed the token.
+            client.newCall(Request.Builder().url("$base/").header("Authorization", "Bearer test-alpine-token").build())
+                .execute().use { res ->
+                    assertEquals(200, res.code)
+                    val html = res.body?.string().orEmpty()
+                    assertTrue(html.contains("0.8.2-test"))
+                    assertTrue("token must be read from location.hash", html.contains("location.hash"))
+                    assertTrue("token must not be baked into the page", !html.contains("test-alpine-token"))
+                }
+        }
+    }
 }

@@ -62,12 +62,23 @@ class DesktopTPostEngine(
     val scheduler: DesktopBackgroundScheduler = DesktopBackgroundScheduler(),
     val relayPublisher: DesktopRelayPublisher = DesktopRelayPublisher(torProvider),
     val bridgeFetcher: SocialBridgeFetcher = SocialBridgeFetcher(FacebookProfileFetcher()),
-    passphraseProvider: () -> CharArray = {
-        (System.getenv("TPOST_VAULT_PASSPHRASE") ?: "tpost-desktop-local").toCharArray()
-    },
+    /**
+     * Vault passphrase. Defaults to `TPOST_VAULT_PASSPHRASE` when set, otherwise a
+     * per-install random key in `<dataDir>/vault.key` (0600).
+     *
+     * 0.8.1 and earlier defaulted to the literal `"tpost-desktop-local"`, which is
+     * published in this repository — every vault written by those versions is
+     * readable by anyone holding the file. [DesktopVaultPassphrase] adds the
+     * machine key and `init` re-encrypts a legacy vault once, on first launch.
+     */
+    passphraseProvider: () -> CharArray = { DesktopVaultPassphrase.resolve(File(storagePaths.dataDir)).toCharArray() },
     private val publishOverride: (suspend (Event, List<String>) -> DesktopPublishReport)? = null,
     private val fetchBridgeOverride: (suspend (BridgePlatform, String) -> FacebookProfileData)? = null,
 ) : AutoCloseable {
+
+    /** Non-null when the vault was migrated, or could not be opened, at startup. */
+    var lastVaultMigration: String? = null
+        private set
 
     val vault: DesktopKeyVault
     val store: DesktopStateStore
@@ -75,7 +86,25 @@ class DesktopTPostEngine(
 
     init {
         storagePaths.ensureDirectories()
-        vault = DesktopKeyVault(File(storagePaths.dataDir, "vault.enc"), passphraseProvider)
+        vault = DesktopKeyVault(
+            vaultFile = File(storagePaths.dataDir, "vault.enc"),
+            passphraseProvider = passphraseProvider,
+            // Opens (once) a vault written by <= 0.8.1 so it can be re-encrypted
+            // with real key material instead of the public literal.
+            legacyPassphraseProvider = { DesktopVaultPassphrase.LEGACY_COMPROMISED_PASSPHRASE.toCharArray() },
+        )
+        runCatching { vault.migrateIfNeeded() }
+            .onSuccess { migrated ->
+                if (migrated) {
+                    lastVaultMigration = "vault.enc re-encrypted: it was written with the public 0.8.1 default passphrase"
+                }
+            }
+            .onFailure { error ->
+                lastVaultMigration = error.message
+                // Fail closed: never run alongside a vault we cannot read, or a
+                // later write would replace the user's keys with an empty vault.
+                throw error
+            }
         store = DesktopStateStore(File(storagePaths.dataDir, "state.json"))
         mediaDownloader = DesktopMediaDownloader(File(storagePaths.cacheDir))
         val sec = store.read().security

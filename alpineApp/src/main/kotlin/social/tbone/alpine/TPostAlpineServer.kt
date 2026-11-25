@@ -23,6 +23,7 @@ import social.tbone.platform.desktop.DesktopRelayPublisher
 import social.tbone.platform.desktop.DesktopStoragePaths
 import social.tbone.platform.desktop.DesktopTPostEngine
 import social.tbone.platform.desktop.DesktopTorProxyProvider
+import social.tbone.platform.desktop.DesktopVaultPassphrase
 import java.io.File
 import java.net.InetSocketAddress
 import java.security.SecureRandom
@@ -35,14 +36,26 @@ class TPostAlpineServer(
     val storagePaths: DesktopStoragePaths = DesktopStoragePaths(),
     private val appVersion: String = "0.8.0",
     val authToken: String = generateToken(),
+    /**
+     * Vault passphrase. Was the literal `"tpost-alpine-local"` until 0.8.2, which is
+     * in the public repository — see [DesktopVaultPassphrase]. Defaults to
+     * `TPOST_VAULT_PASSPHRASE` or a per-install 0600 key in `<dataDir>/vault.key`.
+     */
     passphraseProvider: () -> CharArray = {
-        (System.getenv("TPOST_VAULT_PASSPHRASE") ?: "tpost-alpine-local").toCharArray()
+        DesktopVaultPassphrase.resolve(File(storagePaths.dataDir)).toCharArray()
     },
     publishOverride: (suspend (Event, List<String>) -> DesktopPublishReport)? = null,
     fetchBridgeOverride: (suspend (BridgePlatform, String) -> FacebookProfileData)? = null,
 ) : AutoCloseable {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /**
+     * Largest body `/api/media/upload` will accept. Blossom servers enforce their
+     * own limit anyway; this exists so an unbounded stream cannot fill the volume
+     * that `vault.enc` and `state.json` live on.
+     */
+    private val MAX_UPLOAD_BYTES: Long = 2L * 1024L * 1024L * 1024L
     val engine: DesktopTPostEngine = DesktopTPostEngine(
         storagePaths = storagePaths,
         torProvider = DesktopTorProxyProvider(),
@@ -56,7 +69,14 @@ class TPostAlpineServer(
     private var server: HttpServer? = null
 
     val boundPort: Int get() = server?.address?.port ?: requestedPort
-    val accessUrl: String get() = "http://$bindHost:$boundPort/?token=$authToken"
+    /**
+     * URL to open the web UI with.
+     *
+     * The token sits in the **fragment**, which browsers never send to the server,
+     * never put in `Referer`, and never write to an access log — unlike the
+     * `?token=` query string this used to be.
+     */
+    val accessUrl: String get() = "http://$bindHost:$boundPort/#token=$authToken"
 
     @Serializable data class StatusPayload(val app: String, val version: String, val runtime: String, val dataDir: String, val torDetected: Boolean, val torEndpoint: String?, val state: DesktopAppStateData)
     @Serializable data class ApiResult(val ok: Boolean, val message: String = "", val eventId: String? = null, val pubkeyHex: String? = null, val npub: String? = null, val nsec: String? = null, val id: String? = null, val count: Int? = null, val backupBase64: String? = null, val url: String? = null, val mediaInfo: LinkedMediaInfo? = null)
@@ -89,7 +109,7 @@ class TPostAlpineServer(
         http.createContext("/") { ex ->
             if (!ex.requestMethod.equals("GET", ignoreCase = true)) { sendText(ex, 405, "text/plain", "Method Not Allowed"); return@createContext }
             if (!requireAuth(ex)) return@createContext
-            sendText(ex, 200, "text/html; charset=utf-8", renderIndexHtml(authToken, appVersion))
+            sendText(ex, 200, "text/html; charset=utf-8", renderIndexHtml(appVersion))
         }
         http.createContext("/api/status") { ex ->
             if (!requireAuth(ex)) return@createContext
@@ -102,12 +122,46 @@ class TPostAlpineServer(
             if (!ex.requestMethod.equals("POST", ignoreCase = true)) { sendText(ex, 405, "text/plain", "Method Not Allowed"); return@createContext }
             val filename = (queryParam(ex, "filename") ?: "upload.bin").replace(Regex("[^A-Za-z0-9._-]"), "_")
             val server = queryParam(ex, "server")?.takeIf { it.isNotBlank() }
-            val tmpFile = File(File(storagePaths.cacheDir, "web-uploads").apply { mkdirs() }, "${System.currentTimeMillis()}-$filename")
+            val uploadDir = File(storagePaths.cacheDir, "web-uploads").apply { mkdirs() }
+            val tmpFile = File(uploadDir, "${System.currentTimeMillis()}-$filename")
+
+            // Announce-then-enforce: a body with no Content-Length is refused
+            // rather than streamed to disk until it fills the volume, which is
+            // what "input.copyTo(it)" did until 0.8.2.
+            val declaredLength = ex.requestHeaders.getFirst("Content-Length")?.toLongOrNull()
+            if (declaredLength != null && declaredLength > MAX_UPLOAD_BYTES) {
+                sendJson(ex, 413, json.encodeToString(ApiResult(false, "File is larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB")))
+                return@createContext
+            }
+            if (uploadDir.usableSpace < MAX_UPLOAD_BYTES.coerceAtMost(declaredLength ?: MAX_UPLOAD_BYTES)) {
+                sendJson(ex, 507, json.encodeToString(ApiResult(false, "Not enough free disk space for this upload")))
+                return@createContext
+            }
+
             val result = try {
-                ex.requestBody.use { input -> tmpFile.outputStream().use { input.copyTo(it) } }
+                var written = 0L
+                ex.requestBody.use { input ->
+                    tmpFile.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            written += read
+                            if (written > MAX_UPLOAD_BYTES) {
+                                throw IllegalStateException("File is larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                    }
+                }
+                if (written == 0L) throw IllegalStateException("Empty upload")
                 val blob = runBlocking { engine.uploadFileToBlossom(tmpFile, server) }
                 ApiResult(true, "Uploaded ${blob.filename} to ${blob.server}", id = blob.sha256)
-            } catch (e: Exception) { ApiResult(false, e.message ?: "Upload failed") } finally { tmpFile.delete() }
+            } catch (e: Exception) {
+                ApiResult(false, e.message ?: "Upload failed")
+            } finally {
+                tmpFile.delete()
+            }
             sendJson(ex, if (result.ok) 200 else 400, json.encodeToString(result))
         }
         http.createContext("/api/media/mirror") { ex -> handlePost(ex) { b -> val i = json.decodeFromString(MirrorInput.serializer(), b); val u = runBlocking { engine.mirrorBlob(i.sha256, i.targetServer) }; ApiResult(true, "Mirrored (${u.mirrors.size})", id = u.sha256) } }
@@ -185,13 +239,28 @@ class TPostAlpineServer(
         sendJson(ex, if (result.ok) 200 else 400, json.encodeToString(result))
     }
 
+    /**
+     * Bearer-only, constant-time authorisation.
+     *
+     * The query-string path was removed in 0.8.2: a `?token=` lands in browser
+     * history and `Referer` headers, and `String ==` short-circuits on the first
+     * mismatching character. This is the only gate in front of the `/api/keys…` endpoints and
+     * `/api/security/duress-wipe`, so it is worth doing properly.
+     */
     private fun requireAuth(ex: HttpExchange): Boolean {
         val header = ex.requestHeaders.getFirst("Authorization").orEmpty()
         val bearer = if (header.startsWith("Bearer ", ignoreCase = true)) header.substring(7).trim() else ""
-        if (bearer == authToken || queryParam(ex, "token").orEmpty() == authToken) return true
+        if (bearer.isNotEmpty() && tokensMatch(bearer, authToken)) return true
         sendText(ex, 401, "text/plain; charset=utf-8", "Unauthorized")
         return false
     }
+
+    /** Constant-time token comparison. */
+    private fun tokensMatch(candidate: String, expected: String): Boolean =
+        java.security.MessageDigest.isEqual(
+            candidate.toByteArray(Charsets.UTF_8),
+            expected.toByteArray(Charsets.UTF_8),
+        )
 
     private fun queryParam(ex: HttpExchange, key: String): String? =
         ex.requestURI.rawQuery.orEmpty().split("&").mapNotNull { kv ->
@@ -210,7 +279,7 @@ class TPostAlpineServer(
         ex.responseBody.use { it.write(bytes) }
     }
 
-    private fun renderIndexHtml(token: String, version: String): String = """
+    private fun renderIndexHtml(version: String): String = """
         <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>T-Post Alpine v$version</title>
         <style>:root{--bg:#0d0e11;--card:#16181f;--border:#272a35;--fg:#e8eaf0;--mute:#8f95a6;--accent:#e05a47;--ok:#5ad47a}*{box-sizing:border-box}body{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);color:var(--fg)}header{background:var(--card);border-bottom:1px solid var(--border);padding:14px 20px;display:flex;justify-content:space-between;align-items:center}nav{display:flex;background:var(--card);border-bottom:1px solid var(--border);padding:0 16px;gap:8px}nav button{background:none;border:none;border-bottom:2px solid transparent;color:var(--mute);padding:12px 16px;cursor:pointer;font:inherit;font-weight:700}nav button.active{color:var(--accent);border-bottom-color:var(--accent)}main{max-width:980px;margin:0 auto;padding:20px 20px 64px}.card{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:14px;margin-bottom:14px}h2{font-size:13px;color:var(--accent);margin:0 0 10px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}input,textarea{background:#0b0c0f;color:var(--fg);border:1px solid var(--border);border-radius:4px;padding:8px;font:inherit;font-size:12px}.grow{flex:1;min-width:220px;width:100%}button.btn{background:var(--accent);color:#fff;border:none;border-radius:4px;padding:8px 12px;cursor:pointer;font:inherit;font-size:12px;font-weight:700}button.ghost{background:none;color:var(--fg);border:1px solid var(--border);border-radius:4px;padding:6px 10px;cursor:pointer;font:inherit;font-size:11px}.mute{color:var(--mute);font-size:11px}.item{border:1px solid var(--border);border-radius:4px;padding:10px;margin-top:8px;background:#101218}.hidden{display:none}#banner{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--border);padding:8px 20px;font-size:12px;color:var(--mute)}</style>
@@ -222,7 +291,7 @@ class TPostAlpineServer(
         <section id="sec-tools" class="hidden"><div class="card"><h2>SOCIAL BRIDGES</h2><div class="row"><input id="bridgeUrl" class="grow" placeholder="Facebook / Bluesky / Mastodon / Telegram URL"><input id="bridgeMin" value="60" style="width:76px"><button class="btn" onclick="post('/api/bridges/add',{url:v('bridgeUrl'),pollIntervalMinutes:Number(v('bridgeMin')||60)})">Add Bridge</button></div><div id="bridgeList"></div></div><div class="card"><h2>SCHEDULED NOTES &amp; DMS</h2><textarea id="noteText" class="grow" rows="3" placeholder="Note text…"></textarea><div class="row" style="margin-top:8px"><input id="noteMedia" class="grow" placeholder="Blossom media URL"><input id="noteCw" placeholder="Content warning"><input id="noteDelay" value="60" style="width:90px"><label class="mute"><input id="noteIsDms" type="checkbox"> DMS</label><button class="btn" onclick="composeNote()">Queue</button></div><div id="noteList"></div></div><div class="card"><h2>DEAD MAN'S SWITCH</h2><div id="dmsInfo" class="mute"></div><div class="row" style="margin-top:8px"><input id="dmsHours" value="72" style="width:84px"><button class="btn" onclick="post('/api/dms/arm',{enabled:true,intervalHours:Number(v('dmsHours')||72),hidden:false})">Arm</button><button class="ghost" onclick="post('/api/dms/arm',{enabled:false,intervalHours:Number(v('dmsHours')||72),hidden:false})">Disarm</button><button class="ghost" onclick="post('/api/dms/checkin',{})">Check In</button></div></div></section>
         <section id="sec-settings" class="hidden"><div class="card"><h2>ACCOUNTS &amp; KEY VAULT</h2><div class="row"><input id="acctLabel" placeholder="Label"><button class="btn" onclick="post('/api/keys/generate',{label:v('acctLabel')})">Generate</button><button class="ghost" onclick="post('/api/keys/selfcheck',{})">Schnorr Check</button></div><div class="row"><input id="importKey" class="grow" placeholder="Import nsec1… or 64-hex"><button class="ghost" onclick="post('/api/keys/import',{key:v('importKey'),label:v('acctLabel')})">Import</button></div><div id="acctList"></div></div><div class="card"><h2>RELAYS &amp; BLOSSOM</h2><div class="row"><input id="relayUrl" class="grow" placeholder="wss://relay.damus.io"><button class="btn" onclick="post('/api/settings/relays/add',{url:v('relayUrl')})">Add Relay</button><button class="ghost" onclick="post('/api/settings/relays/reset',{})">Reset</button></div><div id="relayList"></div><div class="row" style="margin-top:10px"><input id="blossomSrv" class="grow" placeholder="https://blossom.primal.net"><button class="btn" onclick="post('/api/settings/blossom/add',{server:v('blossomSrv')})">Add Server</button><button class="ghost" onclick="post('/api/settings/blossom/publish-list',{})">Publish BUD-03</button></div><div id="blossomSrvList"></div></div><div class="card"><h2>TOR, PIN &amp; DURESS</h2><div class="row"><label><input id="torReq" type="checkbox"> Require Tor</label><input id="torPort" value="9050" style="width:84px"><button class="btn" onclick="post('/api/settings/tor',{torRequired:document.getElementById('torReq').checked,customTorHost:'127.0.0.1',customTorPort:Number(v('torPort')||9050)})">Save Tor</button></div><div class="row"><input id="pinVal" placeholder="PIN (4+ chars)"><button class="ghost" onclick="post('/api/security/pin/set',{pin:v('pinVal')})">Set PIN</button><button class="ghost" onclick="post('/api/security/pin/clear',{})">Clear PIN</button><button class="ghost" style="color:var(--accent)" onclick="if(confirm('Wipe all?')) post('/api/security/duress-wipe',{})">DURESS WIPE</button></div></div></section>
         </main><div id="banner">Ready</div>
-        <script>const TOKEN="$token",H={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},v=id=>document.getElementById(id).value;function showTab(n){['media','tools','settings'].forEach(t=>{document.getElementById('sec-'+t).classList.toggle('hidden',t!==n);document.getElementById('tab-'+t).classList.toggle('active',t===n)})}async function post(u,b){const r=await fetch(u,{method:'POST',headers:H,body:JSON.stringify(b)});const j=await r.json();document.getElementById('banner').textContent=(j.ok?'OK: ':'ERR: ')+j.message;await refresh()}async function uploadPicked(){const f=document.getElementById('filePick').files[0];if(!f)return;const r=await fetch('/api/media/upload?filename='+encodeURIComponent(f.name),{method:'POST',headers:{'Authorization':'Bearer '+TOKEN},body:await f.arrayBuffer()});const j=await r.json();document.getElementById('banner').textContent=(j.ok?'OK: ':'ERR: ')+j.message;await refresh()}async function composeNote(){const m=v('noteMedia').trim();await post('/api/notes/compose',{content:v('noteText'),mediaUrls:m?[m]:[],contentWarning:v('noteCw'),delayMinutes:Number(v('noteDelay')||60),isDms:document.getElementById('noteIsDms').checked})}function syncDlOpts(){const isA=v('dlType')==='audio';document.getElementById('dlFmt').innerHTML=isA?'<option value="mp3">MP3</option><option value="m4a">M4A</option><option value="opus">Opus</option><option value="original">Original</option>':'<option value="mp4">MP4</option><option value="webm">WebM</option><option value="original">Original</option>';document.getElementById('dlQual').innerHTML=isA?'<option value="best">Best</option><option value="320k">320 kbps</option><option value="192k">192 kbps</option><option value="128k">128 kbps</option><option value="96k">96 kbps</option>':'<option value="best">Best (720p max)</option><option value="720p">720p</option><option value="480p">480p</option><option value="360p">360p</option>'}async function probeDl(){document.getElementById('dlPreview').textContent='Fetching info…';const r=await fetch('/api/media/download/probe',{method:'POST',headers:H,body:JSON.stringify({url:v('dlUrl')})});const j=await r.json();document.getElementById('dlPreview').textContent=j.ok&&j.mediaInfo?(j.mediaInfo.title+' ['+j.mediaInfo.providerName+']'):('ERR: '+j.message)}async function downloadAndUpload(){document.getElementById('banner').textContent='Downloading & uploading to Blossom…';const isA=v('dlType')==='audio';await post('/api/media/download/upload',{url:v('dlUrl'),mediaType:v('dlType'),videoFormat:isA?'mp4':v('dlFmt'),audioFormat:isA?v('dlFmt'):'mp3',videoQuality:isA?'best':v('dlQual'),audioQuality:isA?v('dlQual'):'best'})}async function refresh(){const d=await(await fetch('/api/status',{headers:H})).json(),s=d.state;document.getElementById('torBadge').textContent=d.torDetected?('TOR OK: '+d.torEndpoint):(s.security.torRequired?'TOR KILL-SWITCH':'TOR: off');document.getElementById('torReq').checked=!!s.security.torRequired;document.getElementById('mediaList').innerHTML=s.mediaBlobs.map(b=>'<div class="item"><strong>'+b.filename+'</strong> ['+b.source+']<div class="mute">'+b.url+'</div></div>').join('')||'<div class="mute">Empty</div>';document.getElementById('bridgeList').innerHTML=s.bridges.map(b=>'<div class="item"><strong>'+b.platformId.toUpperCase()+' · '+b.displayName+'</strong><div class="mute">'+(b.lastStatus||'idle')+'</div><button class="btn" onclick="post(\'/api/bridges/sync\',{id:\''+b.id+'\'})">Sync</button></div>').join('')||'<div class="mute">None</div>';document.getElementById('noteList').innerHTML=s.scheduledNotes.map(n=>'<div class="item"><strong>['+n.status+']</strong> '+n.content+'</div>').join('')||'<div class="mute">None</div>';document.getElementById('dmsInfo').textContent=s.deadManSwitch.enabled?('ARMED '+s.deadManSwitch.intervalHours+'h'):'DISARMED';document.getElementById('acctList').innerHTML=s.accounts.map(a=>'<div class="item">'+a.label+' · '+a.npub+'</div>').join('')||'<div class="mute">None</div>';document.getElementById('relayList').innerHTML='<div class="mute">'+s.relays.join(' · ')+'</div>';document.getElementById('blossomSrvList').innerHTML='<div class="mute">'+s.blossomServers.join(' · ')+'</div>'}refresh();</script>
+        <script>const TOKEN=decodeURIComponent((location.hash.split('token=')[1]||'')),H={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},v=id=>document.getElementById(id).value;function showTab(n){['media','tools','settings'].forEach(t=>{document.getElementById('sec-'+t).classList.toggle('hidden',t!==n);document.getElementById('tab-'+t).classList.toggle('active',t===n)})}async function post(u,b){const r=await fetch(u,{method:'POST',headers:H,body:JSON.stringify(b)});const j=await r.json();document.getElementById('banner').textContent=(j.ok?'OK: ':'ERR: ')+j.message;await refresh()}async function uploadPicked(){const f=document.getElementById('filePick').files[0];if(!f)return;const r=await fetch('/api/media/upload?filename='+encodeURIComponent(f.name),{method:'POST',headers:{'Authorization':'Bearer '+TOKEN},body:await f.arrayBuffer()});const j=await r.json();document.getElementById('banner').textContent=(j.ok?'OK: ':'ERR: ')+j.message;await refresh()}async function composeNote(){const m=v('noteMedia').trim();await post('/api/notes/compose',{content:v('noteText'),mediaUrls:m?[m]:[],contentWarning:v('noteCw'),delayMinutes:Number(v('noteDelay')||60),isDms:document.getElementById('noteIsDms').checked})}function syncDlOpts(){const isA=v('dlType')==='audio';document.getElementById('dlFmt').innerHTML=isA?'<option value="mp3">MP3</option><option value="m4a">M4A</option><option value="opus">Opus</option><option value="original">Original</option>':'<option value="mp4">MP4</option><option value="webm">WebM</option><option value="original">Original</option>';document.getElementById('dlQual').innerHTML=isA?'<option value="best">Best</option><option value="320k">320 kbps</option><option value="192k">192 kbps</option><option value="128k">128 kbps</option><option value="96k">96 kbps</option>':'<option value="best">Best (720p max)</option><option value="720p">720p</option><option value="480p">480p</option><option value="360p">360p</option>'}async function probeDl(){document.getElementById('dlPreview').textContent='Fetching info…';const r=await fetch('/api/media/download/probe',{method:'POST',headers:H,body:JSON.stringify({url:v('dlUrl')})});const j=await r.json();document.getElementById('dlPreview').textContent=j.ok&&j.mediaInfo?(j.mediaInfo.title+' ['+j.mediaInfo.providerName+']'):('ERR: '+j.message)}async function downloadAndUpload(){document.getElementById('banner').textContent='Downloading & uploading to Blossom…';const isA=v('dlType')==='audio';await post('/api/media/download/upload',{url:v('dlUrl'),mediaType:v('dlType'),videoFormat:isA?'mp4':v('dlFmt'),audioFormat:isA?v('dlFmt'):'mp3',videoQuality:isA?'best':v('dlQual'),audioQuality:isA?v('dlQual'):'best'})}async function refresh(){const d=await(await fetch('/api/status',{headers:H})).json(),s=d.state;document.getElementById('torBadge').textContent=d.torDetected?('TOR OK: '+d.torEndpoint):(s.security.torRequired?'TOR KILL-SWITCH':'TOR: off');document.getElementById('torReq').checked=!!s.security.torRequired;document.getElementById('mediaList').innerHTML=s.mediaBlobs.map(b=>'<div class="item"><strong>'+b.filename+'</strong> ['+b.source+']<div class="mute">'+b.url+'</div></div>').join('')||'<div class="mute">Empty</div>';document.getElementById('bridgeList').innerHTML=s.bridges.map(b=>'<div class="item"><strong>'+b.platformId.toUpperCase()+' · '+b.displayName+'</strong><div class="mute">'+(b.lastStatus||'idle')+'</div><button class="btn" onclick="post(\'/api/bridges/sync\',{id:\''+b.id+'\'})">Sync</button></div>').join('')||'<div class="mute">None</div>';document.getElementById('noteList').innerHTML=s.scheduledNotes.map(n=>'<div class="item"><strong>['+n.status+']</strong> '+n.content+'</div>').join('')||'<div class="mute">None</div>';document.getElementById('dmsInfo').textContent=s.deadManSwitch.enabled?('ARMED '+s.deadManSwitch.intervalHours+'h'):'DISARMED';document.getElementById('acctList').innerHTML=s.accounts.map(a=>'<div class="item">'+a.label+' · '+a.npub+'</div>').join('')||'<div class="mute">None</div>';document.getElementById('relayList').innerHTML='<div class="mute">'+s.relays.join(' · ')+'</div>';document.getElementById('blossomSrvList').innerHTML='<div class="mute">'+s.blossomServers.join(' · ')+'</div>'}if(!TOKEN){document.getElementById('banner').textContent='Open the URL printed by the server (it carries the access token after #).'}else{refresh()}</script>
         </body></html>
     """.trimIndent()
 

@@ -4,6 +4,93 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] — 2026-11-21
+
+Security bundle. Everything here is from the audit in
+`docs/reviews/2026-11-21-bug-audit.md`; no product behaviour changed except the
+two explicitly noted items.
+
+### Fixed — P0: Desktop & Alpine encrypted every key with a passphrase published in this repository
+
+`DesktopTPostEngine` handed the key vault a hardcoded default:
+
+```kotlin
+(System.getenv("TPOST_VAULT_PASSPHRASE") ?: "tpost-desktop-local").toCharArray()
+```
+
+`DesktopKeyVault` is sound (PBKDF2-HMAC-SHA256, 120 000 iterations, AES-256-GCM,
+fresh salt + IV per write, atomic replace, `0600`), but the key was a literal in a
+public repo — so `vault.enc` was, in practice, plaintext to anyone who could read
+the file.
+
+- New `DesktopVaultPassphrase` resolves the passphrase in a documented order:
+  1. `TPOST_VAULT_PASSPHRASE` if set (best: secret lives outside the data dir),
+  2. otherwise a **per-install random 32-byte key** at `<dataDir>/vault.key`, written
+     `0600` with `CREATE_NEW` semantics so two racing processes cannot diverge,
+  3. otherwise refuse to start.
+- `DesktopKeyVault.migrateIfNeeded()` opens a vault written by <= 0.8.1 **once**
+  with the legacy literal and re-encrypts it with the real key material on first
+  launch. If neither passphrase works the engine now **fails closed** instead of
+  continuing, because a later write would have replaced the user's keys with an
+  empty vault.
+- The Alpine server had the same defect (`"tpost-alpine-local"`) and now uses the
+  same provider.
+
+**Residual risk, stated plainly:** the machine-key fallback keeps key and
+ciphertext in the same directory, so it does not protect against an attacker who
+gets the whole directory. It removes the "secret is in the public source" defect.
+Operators who want real protection set `TPOST_VAULT_PASSPHRASE`.
+
+### Fixed — P2: Alpine web server authentication
+
+- **Bearer token only.** The `?token=` query-string path is gone; tokens in a
+  query string end up in browser history, `Referer` headers and access logs. The
+  UI token now travels in the URL **fragment** (`#token=…`), which browsers never
+  send to the server, and the page reads it from `location.hash`.
+- **Constant-time comparison** (`MessageDigest.isEqual`) instead of `String ==`,
+  on the only gate in front of `/api/keys/*` and `/api/security/duress-wipe`.
+- The HTML shell is served unauthenticated (it contains no data) so the fragment
+  token can be used at all; every `/api/*` endpoint still requires the bearer.
+
+### Fixed — P2: `/api/media/upload` had no size limit
+
+An unbounded `input.copyTo(file)` could fill the volume that `vault.enc` and
+`state.json` live on. Uploads are now capped at 2 GiB, checked against
+`Content-Length` up front, against `usableSpace` before writing, and enforced
+during the copy loop; oversized bodies get `413`, a full disk gets `507`.
+
+### Fixed — P3: legacy PIN comparison is constant-time
+
+`PinHasher.verify` compared pre-`v1` SHA-256 hashes with `==`; it now uses the
+same constant-time comparison as the `v1` path.
+
+### Tests
+
+- `DesktopVaultSecurityTest` (new, 6 cases): the public literal is no longer a
+  default; `vault.key` is 64 hex chars, stable across calls, and not
+  group/world-readable; two installs get different keys; a vault written with the
+  legacy literal is re-encrypted exactly once and the legacy literal stops
+  working; an unreadable vault **throws** instead of starting empty.
+- `AlpineServerTest.authIsBearerOnlyAndTokenIsNotServedInThePage` (new): a
+  query-string token is `401`, a wrong bearer is `401`, the destructive
+  `/api/security/duress-wipe` is unreachable over a query string, and the served
+  HTML reads the token from `location.hash` instead of embedding it.
+- `:shared-core:jvmTest` 89/89, `:desktopApp:test` 1/1, `:alpineApp:test` 2/2.
+
+### Fixed — packaging: the `.rpm` could not be built at all
+
+`packaging/nfpm-desktop.yaml` declared an RPM dependency as
+`java-21-openjdk | java-17-openjdk | jre-headless`. `|` is Debian syntax; nFPM
+rejects it as a malformed relation, so `nfpm package -p rpm` aborted. RPM rich
+dependencies are the equivalent and now build.
+
+### Release scope
+
+This release publishes **Android `direct` arm64-v8a and armeabi-v7a only**. The
+`x86`/`x86_64` APKs, the F-Droid flavour, and the `.deb`/`.rpm`/Alpine packages
+are built from the same commit but are **not** attached to the NIP-82 release
+until the remaining build matrix is verified.
+
 ## [0.8.1] — 2026-11-21
 
 ### Fixed — Bridged Accounts Published Videos as Pictures

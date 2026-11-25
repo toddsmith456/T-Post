@@ -24,6 +24,12 @@ import javax.crypto.spec.SecretKeySpec
 class DesktopKeyVault(
     private val vaultFile: File,
     private val passphraseProvider: () -> CharArray,
+    /**
+     * Passphrase used by vaults written before 0.8.2, when the engine defaulted to
+     * a literal in the source. Supplied only so [migrateIfNeeded] can open such a
+     * vault once and re-encrypt it with the real key. Never used for new writes.
+     */
+    private val legacyPassphraseProvider: (() -> CharArray)? = null,
 ) : PlatformKeyVault {
 
     @Serializable
@@ -90,13 +96,48 @@ class DesktopKeyVault(
         }
     }
 
-    private fun readPayloadLocked(): VaultPayload {
+    /**
+     * Re-encrypts a vault that was written with the pre-0.8.2 hardcoded
+     * passphrase, using the real key from [passphraseProvider].
+     *
+     * Returns `true` when a migration happened, `false` when there was nothing to
+     * do (no vault yet, or it already opens with the current passphrase). Throws
+     * [IllegalStateException] when the vault cannot be opened with either
+     * passphrase — that means the key material is gone, and pretending otherwise
+     * would silently replace the user's keys with an empty vault.
+     */
+    fun migrateIfNeeded(): Boolean = synchronized(lock) {
+        if (!vaultFile.exists() || vaultFile.length() == 0L) return false
+
+        val opensWithCurrent = runCatching { readPayloadLocked() }.isSuccess
+        if (opensWithCurrent) return false
+
+        val legacy = legacyPassphraseProvider
+            ?: throw IllegalStateException(
+                "vault.enc cannot be decrypted with the configured passphrase. " +
+                    "Restore the key material (${DesktopVaultPassphrase.KEY_FILE_NAME} or $ENV_VAR_FOR_MESSAGES) " +
+                    "or remove the vault to start over.",
+            )
+
+        val recovered = runCatching { readPayloadLocked(legacy) }.getOrElse {
+            throw IllegalStateException(
+                "vault.enc cannot be decrypted with the configured passphrase or the " +
+                    "legacy 0.8.x default. The key material is missing.",
+                it,
+            )
+        }
+        // Rewrite with the current (non-public) passphrase.
+        writePayloadLocked(recovered)
+        true
+    }
+
+    private fun readPayloadLocked(passphrase: () -> CharArray = passphraseProvider): VaultPayload {
         if (!vaultFile.exists() || vaultFile.length() == 0L) return VaultPayload()
         val env = json.decodeFromString(VaultEnvelope.serializer(), vaultFile.readText(Charsets.UTF_8))
         val salt = Base64.getDecoder().decode(env.saltBase64)
         val iv = Base64.getDecoder().decode(env.ivBase64)
         val ciphertext = Base64.getDecoder().decode(env.ciphertextBase64)
-        val pass = passphraseProvider()
+        val pass = passphrase()
         val key = deriveKey(pass, salt, env.iterations)
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -162,5 +203,8 @@ class DesktopKeyVault(
         private const val IV_BYTES = 12
         private const val KEY_BITS = 256
         private const val GCM_TAG_BITS = 128
+
+        /** Referenced in error text so operators know which knob to look for. */
+        private const val ENV_VAR_FOR_MESSAGES = DesktopVaultPassphrase.ENV_VAR
     }
 }

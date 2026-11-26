@@ -112,13 +112,15 @@ assets:
     filename: tpost-{version}-1.aarch64.rpm
     mime: application/x-rpm
     platforms: [linux-aarch64-gnu]
-  - file: dist/linux/tpost-alpine-{version}-r0.x86_64.apk
-    filename: tpost-alpine-{version}-r0.x86_64.apk
-    mime: application/x-alpine-package
+  # Alpine .apk files are gzipped tars, so they are published as .tar.gz. That also
+  # keeps them from colliding with Android .apk MIME detection at publish time.
+  - file: dist/linux/tpost-alpine-{version}-r0.x86_64.apk.tar.gz
+    filename: tpost-alpine-{version}-r0.x86_64.apk.tar.gz
+    mime: application/gzip
     platforms: [linux-x86_64-musl]
-  - file: dist/linux/tpost-alpine-{version}-r0.aarch64.apk
-    filename: tpost-alpine-{version}-r0.aarch64.apk
-    mime: application/x-alpine-package
+  - file: dist/linux/tpost-alpine-{version}-r0.aarch64.apk.tar.gz
+    filename: tpost-alpine-{version}-r0.aarch64.apk.tar.gz
+    mime: application/gzip
     platforms: [linux-aarch64-musl]
   - file: dist/SHA256SUMS.txt
     filename: SHA256SUMS.txt

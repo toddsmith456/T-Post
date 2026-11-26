@@ -1,0 +1,5 @@
+Linux packaging fix
+- .rpm/.deb now accept OpenJDK 17, 21 or 25 (rich dependency) instead of requiring java-21-openjdk by name; the Alpine package depends on cmd:java
+- Launchers verify the JVM version and print the distro-specific install command instead of crashing
+- Java2Shell (CVE-2026-114938) stopgap: launchers disable the vulnerable Base64 intrinsic
+- First release since 0.8.0 that ships Android, Debian/Ubuntu, Fedora/RHEL and Alpine packages together

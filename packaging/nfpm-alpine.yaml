@@ -21,7 +21,11 @@ license: "GPL-3.0-or-later"
 overrides:
   apk:
     depends:
-      - openjdk21-jre-headless
+      # `cmd:java` is apk's virtual provider dependency: any package that installs
+      # /usr/bin/java satisfies it. Hard-coding `openjdk21-jre-headless` (as 0.8.2
+      # did) breaks the moment Alpine moves to another major, exactly like the
+      # `java-21-openjdk` RPM bug this release fixes.
+      - cmd:java
       - ca-certificates
 
 contents:

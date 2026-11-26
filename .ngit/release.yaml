@@ -21,25 +21,106 @@ publication:
     - https://nostr.download
   add_application_platforms: true
 assets:
-  # 0.8.2 is a security release and publishes Android arm64-v8a + armeabi-v7a
-  # only. The x86/x86_64 APKs, the F-Droid flavour and the .deb/.rpm/Alpine
-  # packages are built from the same commit but are deliberately not advertised
-  # until the rest of the matrix can be verified on a host with >= 3 GiB RAM.
-  - source: https://npub1xs0fk7a2easnz3ky0wayz53tmlvqdk3uvmta42xxw5gxcguhul6qhv7ykz.nsite.run/releases/v{version}/T-Post-{version}-direct-arm64-v8a-release.apk
-    filename: T-Post-{version}-direct-arm64-v8a-release.apk
-    mime: application/vnd.android.package-archive
-    variant: direct-arm64-v8a
-    platforms: [android-arm64-v8a]
-    android:
-      version_code: 122
-      certificate_sha256:
-        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
-  - source: https://npub1xs0fk7a2easnz3ky0wayz53tmlvqdk3uvmta42xxw5gxcguhul6qhv7ykz.nsite.run/releases/v{version}/T-Post-{version}-direct-armeabi-v7a-release.apk
+  # 0.8.3 publishes the whole matrix. `file:` paths are repository-relative and are
+  # uploaded to the Blossom servers listed under publication.blossom_servers at
+  # publish time; `{version}` is expanded from the release being published.
+  - file: app/build/outputs/apk/direct/release/app-direct-armeabi-v7a-release.apk
     filename: T-Post-{version}-direct-armeabi-v7a-release.apk
     mime: application/vnd.android.package-archive
     variant: direct-armeabi-v7a
     platforms: [android-armeabi-v7a]
     android:
-      version_code: 121
+      version_code: 131
       certificate_sha256:
         - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/fdroid/release/app-fdroid-armeabi-v7a-release.apk
+    filename: T-Post-{version}-fdroid-armeabi-v7a-release.apk
+    mime: application/vnd.android.package-archive
+    variant: fdroid-armeabi-v7a
+    platforms: [android-armeabi-v7a]
+    android:
+      version_code: 131
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
+    filename: T-Post-{version}-direct-arm64-v8a-release.apk
+    mime: application/vnd.android.package-archive
+    variant: direct-arm64-v8a
+    platforms: [android-arm64-v8a]
+    android:
+      version_code: 132
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/fdroid/release/app-fdroid-arm64-v8a-release.apk
+    filename: T-Post-{version}-fdroid-arm64-v8a-release.apk
+    mime: application/vnd.android.package-archive
+    variant: fdroid-arm64-v8a
+    platforms: [android-arm64-v8a]
+    android:
+      version_code: 132
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/direct/release/app-direct-x86-release.apk
+    filename: T-Post-{version}-direct-x86-release.apk
+    mime: application/vnd.android.package-archive
+    variant: direct-x86
+    platforms: [android-x86]
+    android:
+      version_code: 133
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/fdroid/release/app-fdroid-x86-release.apk
+    filename: T-Post-{version}-fdroid-x86-release.apk
+    mime: application/vnd.android.package-archive
+    variant: fdroid-x86
+    platforms: [android-x86]
+    android:
+      version_code: 133
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/direct/release/app-direct-x86_64-release.apk
+    filename: T-Post-{version}-direct-x86_64-release.apk
+    mime: application/vnd.android.package-archive
+    variant: direct-x86_64
+    platforms: [android-x86_64]
+    android:
+      version_code: 134
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: app/build/outputs/apk/fdroid/release/app-fdroid-x86_64-release.apk
+    filename: T-Post-{version}-fdroid-x86_64-release.apk
+    mime: application/vnd.android.package-archive
+    variant: fdroid-x86_64
+    platforms: [android-x86_64]
+    android:
+      version_code: 134
+      certificate_sha256:
+        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+  - file: dist/linux/tpost_{version}_amd64.deb
+    filename: tpost_{version}_amd64.deb
+    mime: application/vnd.debian.binary-package
+    platforms: [linux-x86_64-gnu]
+  - file: dist/linux/tpost_{version}_arm64.deb
+    filename: tpost_{version}_arm64.deb
+    mime: application/vnd.debian.binary-package
+    platforms: [linux-aarch64-gnu]
+  - file: dist/linux/tpost-{version}-1.x86_64.rpm
+    filename: tpost-{version}-1.x86_64.rpm
+    mime: application/x-rpm
+    platforms: [linux-x86_64-gnu]
+  - file: dist/linux/tpost-{version}-1.aarch64.rpm
+    filename: tpost-{version}-1.aarch64.rpm
+    mime: application/x-rpm
+    platforms: [linux-aarch64-gnu]
+  - file: dist/linux/tpost-alpine-{version}-r0.x86_64.apk
+    filename: tpost-alpine-{version}-r0.x86_64.apk
+    mime: application/x-alpine-package
+    platforms: [linux-x86_64-musl]
+  - file: dist/linux/tpost-alpine-{version}-r0.aarch64.apk
+    filename: tpost-alpine-{version}-r0.aarch64.apk
+    mime: application/x-alpine-package
+    platforms: [linux-aarch64-musl]
+  - file: dist/SHA256SUMS.txt
+    filename: SHA256SUMS.txt
+    mime: text/plain
+    platform_agnostic: true

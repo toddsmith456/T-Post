@@ -4,6 +4,78 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.3] — 2026-11-21
+
+Packaging release. Fixes a report that `tpost-0.7.5-1.x86_64` could not be
+installed at all, and adds the mitigations from
+`docs/reviews/2026-11-21-java-runtime-dependency-and-java2shell.md`.
+This is the first release since 0.8.0 that publishes the **whole matrix**:
+Android, Debian/Ubuntu, Fedora/RHEL and Alpine.
+
+### Fixed — the `.rpm` was uninstallable on a large share of RPM distributions
+
+`packaging/nfpm-desktop.yaml` declared the Java dependency as
+
+```yaml
+- java-21-openjdk | java-17-openjdk | jre-headless
+```
+
+`|` is **Debian** syntax. RPM has no such operator, so the string degraded into a
+hard requirement on the first token and the package refused to install wherever a
+package literally named `java-21-openjdk` is absent — openSUSE Leap 15.5, Fedora 44
+(which ships only `java-25-openjdk`/`java-latest-openjdk`), and minimal
+`jre-headless` installs. The symptom was zypper's
+`nothing provides java-21-openjdk needed by tpost-0.7.5-1.x86_64`.
+
+- The RPM now uses a **rich dependency** (rpm ≥ 4.13, i.e. every EL8+/Fedora/openSUSE
+  Leap 15+): `(java-21-openjdk or java-17-openjdk or java-25-openjdk or java-latest-openjdk)`.
+  All modules target JVM 17 bytecode, so 17 is genuinely sufficient.
+- The dependency is on the **full** runtime, not `*-headless`: Compose Desktop needs
+  `libawt_xawt.so`, so a headless-only requirement installs cleanly and then dies
+  with `HeadlessException`. The Alpine daemon, which really is headless, keeps its
+  own policy.
+- The Alpine package no longer hard-codes `openjdk21-jre-headless`; it depends on
+  **`cmd:java`**, apk's virtual provider for any package that installs `/usr/bin/java`.
+- The `.deb` alternative list gained `openjdk-25-jre` and `default-jre` stays first.
+
+### Fixed — launchers now fail with a fix, not a stack trace
+
+`packaging/bin/tpost-desktop.sh` and `tpost-alpine.sh` used to `exec java` and hope.
+They now parse the JVM's major version and, when it is missing or older than 17,
+print the exact `dnf`/`zypper`/`apt`/`apk` command and exit 1. A Java 8 or 11
+runtime produces a three-line hint instead of `UnsupportedClassVersionError`.
+
+### Mitigated — Java2Shell (CVE-2026-114938)
+
+A heap out-of-bounds write in HotSpot's AVX-512 Base64 decoder (OpenJDK 17.0.6+,
+21, 25, 27; fixed in 17.0.21.1 / 21.0.13.1 / 25.0.5.1 / 27.0.1.1). It needs an
+x86-64 CPU with `avx512vbmi` and attacker-controlled Base64 reaching
+`java.util.Base64.Decoder`.
+
+- **Android is not affected** (ART, not HotSpot).
+- **Desktop is not remotely reachable in the current feature set**: the only
+  remote-input decode site is NIP-44, and the desktop GUI has no DM inbox yet. The
+  live paths need the user to open a hostile backup or vault file.
+- **The Alpine daemon is the closer analogue** — a loopback HTTP server that decodes
+  attacker-influenced Base64 behind a bearer token.
+- Both launchers now pass **`-XX:-UseBASE64Intrinsics`**, which disables the
+  vulnerable intrinsic. It is removable per-launch with
+  `TPOST_NO_BASE64_WORKAROUND=1`, and should be dropped once the packaged JVM is
+  known to be at or above the fixed builds. Patching the JVM remains the real fix.
+
+### Added — `scripts/verify-package-deps.sh`
+
+A release gate that inspects the **built** `.deb`/`.rpm`/`.apk` metadata and fails
+on: a `|` in an RPM relation, a package with no Java relation, and a launcher
+without the version gate or the Base64 stopgap. It also exercises the launcher
+against a fake Java 11 to prove the error path works. The 0.7.5 bug would have been
+caught by this script.
+
+### Release scope
+
+Full matrix: 4 `direct` APKs, 4 `fdroid` APKs, `amd64`/`arm64` `.deb`, `x86_64`/
+`aarch64` `.rpm`, `x86_64`/`aarch64` Alpine packages, and `SHA256SUMS.txt`.
+
 ## [0.8.2] — 2026-11-21
 
 Security bundle. Everything here is from the audit in

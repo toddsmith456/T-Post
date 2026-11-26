@@ -29,7 +29,10 @@ license: "GPL-3.0-or-later"
 overrides:
   deb:
     depends:
-      - default-jre | openjdk-21-jre | openjdk-17-jre
+      # APT understands `a | b | c`. The full (non-headless) runtime is required:
+      # Compose Desktop needs libawt_xawt.so, which the *-headless packages do not
+      # ship, so declaring a headless JRE installs cleanly and crashes at startup.
+      - default-jre | openjdk-21-jre | openjdk-17-jre | openjdk-25-jre
       - libx11-6
       - libxext6
       - libxrender1
@@ -43,9 +46,16 @@ overrides:
       - libsecret-tools
   rpm:
     depends:
-      # RPM has no `a | b` alternative syntax — nFPM rejects it as a malformed
-      # relation. Rich dependencies are the RPM equivalent.
-      - (java-21-openjdk-headless or java-17-openjdk-headless or java-headless)
+      # 0.8.2 wrote `java-21-openjdk | java-17-openjdk | jre-headless` here. RPM has
+      # no `a | b` operator, so the string degraded into a hard requirement on the
+      # first token and the package would not install anywhere that does not ship a
+      # package of exactly that name (openSUSE Leap 15.5, Fedora 44 with only
+      # java-25/java-latest, minimal jre-headless installs).
+      #
+      # Rich dependencies (rpm >= 4.13: every EL8+, Fedora and openSUSE Leap 15+)
+      # are the RPM equivalent of the deb alternative list, and the full runtime —
+      # not `*-headless` — is what Compose Desktop's libawt_xawt.so needs.
+      - (java-21-openjdk or java-17-openjdk or java-25-openjdk or java-latest-openjdk)
       - libX11
       - libXext
       - libXrender
@@ -57,6 +67,9 @@ overrides:
       - tor
       - ffmpeg
       - libsecret
+      # 21 is the line this release is tested against; the dependency above still
+      # accepts 17 or 25 so the package installs on every supported RPM distro.
+      - java-21-openjdk
 
 contents:
   - src: "${TPOST_STAGE_DIR}/*"

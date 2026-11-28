@@ -49,17 +49,39 @@ there is **no** `release_source`, so both zsp and the indexer read the newest re
 - **It cannot renew the claim.** Claims last about two years. The wizard renews one
   when run within 30 days of expiry, and that also needs the keystore.
 
-### If you would rather the release push itself
+### Claiming and publishing from CI (the T-Bone way)
 
-`.github/workflows/zapstore.yml` runs `zsp publish` when a GitHub release is
-published. It needs a **delegate**: run `zsp` once and paste a throwaway key's npub
-when it asks *"CI public key (npub)"*. The claim then names that key as a delegate,
-which can publish releases but cannot take over the app. Store the delegate's
-`nsec1…` (or a `bunker://` URL for it) as the repository secret
-`ZAPSTORE_SIGN_WITH`. Zaps and trust stay with your own pubkey either way.
+`.github/workflows/publish-zapstore.yml` does the whole job inside GitHub Actions,
+with no wizard, no local keystore and no hotbox:
 
-The delegate route is worth it only if you want the publish to happen even when the
-indexer has not noticed a release; for most releases it is redundant.
+- the **release certificate and key** come from repository secrets, are written to
+  `$RUNNER_TEMP`, and are checked against the pinned certificate SHA-256
+  `7b6945b7…7474f7` before anything is signed;
+- `scripts/zapstore-publish/main.go` (a small program over the zsp v2 Go library,
+  shared with T-Bone) fetches the arm64 APK from the newest GitHub release and
+  passes a proof signer built from that certificate+key, so the **NIP-C1 claim is
+  created in the run**;
+- the listing and the claim event are signed with **your** key, supplied as
+  `ZAPSTORE_SIGN_WITH` (a `bunker://` URL is recommended, and a stable bunker client
+  key is derived so an ephemeral runner is recognised);
+- the temporary keystore and bunker client key are deleted at the end, always.
+
+Repository secrets it needs, once:
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | `base64 -w0 tpost-release.jks` |
+| `KEYSTORE_PASSWORD` | store password from `tpost-release-keystore-info.txt` |
+| `KEY_ALIAS` | `tpost` |
+| `KEY_PASSWORD` | key password (same string for this keystore) |
+| `ZAPSTORE_SIGN_WITH` | `bunker://…` for the T-Post profile, or its `nsec1…` |
+
+Trigger it with **Actions → Publish to Zapstore → Run workflow**, or automatically —
+it runs after every successful *Release APK Matrix* build. `owner_pubkey`,
+`overwrite_release` and `overwrite_app_event` are inputs on a manual run.
+
+The claim lasts about two years. Re-running this workflow renews it, and it is also
+what a certificate rotation needs.
 
 ## Publishing to Zapstore by hand (zapstore.dev)
 

@@ -17,24 +17,22 @@ This procedure is what puts it there, under the T-Post profile.
 
 ## First: the short version
 
-From now on, **a GitHub release is the publish step**. Attach one APK
-(`…-direct-arm64-v8a-release.apk`) to a release on
-<https://github.com/toddsmith456/T-Post> and the Zapstore indexer publishes it under
-T-Post's listing. No zsp, no CI, no keystore — once the claim exists.
+The procedure the rest of this file describes is the *manual* one. The project now
+uses the same CI flow as T-Bone: **Actions → Publish to Zapstore → Run workflow**.
+That run claims the app and publishes the newest GitHub release, with the keystore
+coming from repository secrets and the listing signed by your own key. Nothing has to
+be run on a laptop and no keystore has to leave the secrets store.
 
-That is already true for 0.8.4: the release is live at
-<https://github.com/toddsmith456/T-Post/releases/tag/v0.8.4> with exactly one asset,
-and `zsp check` (no arguments) now reads it and resolves versionCode 142, certificate
-`7b6945b7…`, SHA-256 `fde80d2f…`. Nothing else has to be uploaded for this version.
+Secrets it needs (Settings → Secrets and variables → Actions): `KEYSTORE_BASE64`
+(the contents of `tpost-release.jks.b64`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`tpost`),
+`KEY_PASSWORD`, and `ZAPSTORE_SIGN_WITH` (your bunker URL or nsec). See
+`docs/RELEASE.md`.
 
-The claim is the only thing that needs this document, and it happens **once** (plus a
-renewal in about two years). If <https://zapstore.dev/apps/social.tpost> is already
-listed but unclaimed, you can even do it on the website: **Claim this app** → sign in
-with your Nostr key → it prints two commands that sign with your keystore locally, and
-you paste back `signature:` and `cert:`. Your key and password never leave your
-machine. Otherwise use the wizard below.
+After that, publishing a release stays: attach the arm64 APK to a GitHub release
+(the *Release APK Matrix* workflow does that on every `v*` tag), and the catalog
+picks it up.
 
----
+## The manual route (only if you would rather do it by hand)
 
 ## Step 1 — download 4 files from this workspace
 

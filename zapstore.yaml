@@ -20,6 +20,11 @@
 # renders with no source at all, which is what went wrong the first time.
 repository: https://github.com/toddsmith456/T-Post
 
+# The Release APK Matrix workflow attaches every ABI to the GitHub release; the
+# catalog takes exactly one complete arm64-v8a APK, so pick it out of the set.
+release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+match: 'T-Post-.*-direct-arm64-v8a-release\.apk$'
+
 # Where the APK comes from: the newest GitHub release of `repository` above.
 # `release_source` is deliberately absent so zsp looks there, and so the Zapstore
 # indexer can follow the same public source and publish new releases without anyone

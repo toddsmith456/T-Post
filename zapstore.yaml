@@ -61,7 +61,7 @@ description: |
   T-Post installs alongside other Nostr clients: package `social.tpost`.
 
 license: GPL-3.0-or-later
-website: https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post
+website: https://github.com/toddsmith456/T-Post
 tags:
   - nostr
   - social

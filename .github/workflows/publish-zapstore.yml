@@ -115,37 +115,46 @@ jobs:
           echo "Decoded keystore matches tpost-release.jks."
 
           # ── 2. The password must open it ─────────────────────────────────────
-          # Copying a line out of a text file usually brings its newline along,
-          # and a GitHub secret stores exactly what was pasted. Try the value as
-          # given, then without newlines, then fully trimmed; keep the first one
-          # the keystore actually opens with. Nothing is printed either way.
-          export KSPASS_RAW="$KEYSTORE_PASSWORD"
-          export KSPASS_NONL="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
-          export KSPASS_TRIM="$(printf '%s' "$KEYSTORE_PASSWORD" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
-
+          # These secrets are copied by hand, so a paste can carry a newline, stray
+          # spaces, or the whole info file with its labels. Build the likely forms
+          # of each and let keytool say which one is right; nothing is printed.
           KS="$TMP_DIR/release.keystore"
+
+          # Sets <PREFIX>_RAW / _NONL / _TRIM (+ _LABEL when the paste still carries
+          # the label) as shell variables and leaves their names in CAND_LIST. No
+          # command substitution: those exports must happen in this shell.
+          candidates() { # $1 prefix, $2 value, $3 label in the info file
+            export "${1}_RAW=$2"
+            export "${1}_NONL=$(printf '%s' "$2" | tr -d '\r\n')"
+            export "${1}_TRIM=$(printf '%s' "$2" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
+            local token
+            token=$(printf '%s' "$2" | sed -n "s/.*$3:[[:space:]]*\([^[:space:]]\{6,\}\).*/\1/p" | head -1)
+            CAND_LIST="${1}_RAW ${1}_NONL ${1}_TRIM"
+            if [ -n "$token" ]; then
+              export "${1}_LABEL=$token"
+              CAND_LIST="$CAND_LIST ${1}_LABEL"
+            fi
+          }
+
+          candidates KSPASS "$KEYSTORE_PASSWORD" "Store password"
           STORE_PASS_VAR=""
-          for cand in KSPASS_RAW KSPASS_NONL KSPASS_TRIM; do
+          for cand in $CAND_LIST; do
             if keytool -list -keystore "$KS" -storepass:env "$cand" >/dev/null 2>&1; then
               STORE_PASS_VAR="$cand"
               break
             fi
           done
           if [ -z "$STORE_PASS_VAR" ]; then
-            echo "::error::KEYSTORE_PASSWORD does not open the keystore (tried it as given, without newlines, and trimmed). Its length is ${#KEYSTORE_PASSWORD} characters; the Store password line of tpost-release-keystore-info.txt is 32. Re-paste it from that file."
+            echo "::error::KEYSTORE_PASSWORD is ${#KEYSTORE_PASSWORD} characters long and none of its likely forms opens the keystore. The password is 32 characters, on the 'Store password:' line of tpost-release-keystore-info.txt — the whole file is 430 bytes, so pasting the file into this secret only works when the label survives intact."
             exit 1
           fi
           case "$STORE_PASS_VAR" in
-            KSPASS_RAW)  : ;;
-            KSPASS_NONL) echo "::notice::Opened the keystore after stripping a newline from KEYSTORE_PASSWORD. Paste it without the trailing newline to keep this quiet." ;;
-            KSPASS_TRIM) echo "::notice::Opened the keystore after trimming whitespace from KEYSTORE_PASSWORD. Paste it without surrounding spaces." ;;
+            *_LABEL) echo "::notice::Read the password out of a pasted info file. Set KEYSTORE_PASSWORD to just the 32-character password." ;;
+            *_NONL)  echo "::notice::Ignored a newline in KEYSTORE_PASSWORD." ;;
+            *_TRIM)  echo "::notice::Ignored surrounding whitespace in KEYSTORE_PASSWORD." ;;
           esac
 
           # ── 3. Export cert + key; accept the key password or the store one ───
-          export KEYPASS_RAW="$KEY_PASSWORD"
-          export KEYPASS_NONL="$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')"
-          export KEYPASS_TRIM="$(printf '%s' "$KEY_PASSWORD" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
-
           import_keystore() {
             rm -f "$TMP_DIR/signing.p12"
             keytool -importkeystore \
@@ -160,22 +169,38 @@ jobs:
               -noprompt >/dev/null
           }
 
+          candidates KEYPASS "$KEY_PASSWORD" "Key password"
+          KEY_CANDIDATES="$CAND_LIST"
           EXPORTED=""
-          for cand in KEYPASS_RAW KEYPASS_NONL KEYPASS_TRIM "$STORE_PASS_VAR"; do
-            if import_keystore "$cand"; then EXPORTED="$cand"; break; fi
+          for cand in $KEY_CANDIDATES "$STORE_PASS_VAR"; do
+            if import_keystore "$cand"; then
+              EXPORTED="$cand"
+              break
+            fi
           done
           if [ -z "$EXPORTED" ]; then
             echo "::error::Could not export alias '$KEY_ALIAS' from the keystore. Aliases present (these are public):"
             keytool -list -keystore "$KS" -storepass:env "$STORE_PASS_VAR" 2>&1 | grep -iE "alias name|entry type" || true
+            echo "::error::Expected alias: tpost."
             exit 1
           fi
           if [ "$EXPORTED" != "KEYPASS_RAW" ] && [ "$EXPORTED" != "$STORE_PASS_VAR" ]; then
-            echo "::notice::Exported with a whitespace-normalised key password."
+            echo "::notice::Normalised KEY_PASSWORD before using it ($EXPORTED)."
           fi
           chmod 600 "$TMP_DIR/signing.p12"
 
-          openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -clcerts -nokeys -out "$TMP_DIR/cert.pem"
-          openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -nocerts -nodes -out "$TMP_DIR/key.pem"
+          # OpenSSL 3 refuses the legacy RC2-encrypted PKCS#12 that some keytool
+          # versions still write; the -legacy flag reads those.
+          pem_cert() {
+            openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -clcerts -nokeys -out "$TMP_DIR/cert.pem" 2>/dev/null ||
+              openssl pkcs12 -legacy -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -clcerts -nokeys -out "$TMP_DIR/cert.pem"
+          }
+          pem_key() {
+            openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -nocerts -nodes -out "$TMP_DIR/key.pem" 2>/dev/null ||
+              openssl pkcs12 -legacy -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -nocerts -nodes -out "$TMP_DIR/key.pem"
+          }
+          pem_cert
+          pem_key
           chmod 600 "$TMP_DIR/cert.pem" "$TMP_DIR/key.pem"
 
           # ── 4. Pin the release identity: the proof is worthless if it is not ─

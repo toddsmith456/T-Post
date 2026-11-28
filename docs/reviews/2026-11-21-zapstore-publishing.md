@@ -161,6 +161,29 @@ zsp check                      # when something looks wrong
 - A quiet `zsp` exits 0 even when it did nothing, so a release pipeline should
   verify afterwards instead of trusting the exit code.
 
+## 3.4 A shorter path worth testing: `ngit --zapstore-relay`
+
+`ngit` (the tool that publishes this repo's NIP-82 release events) already has:
+
+```
+ngit release app init --zapstore-relay
+    Also publish to the Zapstore catalog relay; does not change Blossom
+```
+
+T-Post's releases are already `kind 30063` (release), `32267` (application) and
+`3063` (asset) events — the same kinds Zapstore's catalog consumes — published to
+ngit relays and Blossom. If ngit's event shape carries what Zapstore's relay checks
+(`version_code`, ABIs as `f` platform tags, the APK's certificate hash), then the
+release half of Zapstore could be a flag on the publish we already run, instead of a
+second tool with its own YAML.
+
+**Not verified, and it does not remove the hard part:** the relay still demands an
+active **NIP-C1 claim (kind 30509)** from the publishing key, and ngit has no command
+that creates one — that is what the `zsp` wizard does with the keystore. So even in
+the best case the flow is "claim once with zsp, then publish with ngit/publish
++`--zapstore-relay`", which is worth trying *after* the claim exists, since it would
+keep Zapstore a mirror of our own NIP-82 graph rather than a second source of truth.
+
 ## 4. What T-Post already has going for it
 
 | Requirement | State |
@@ -174,6 +197,7 @@ zsp check                      # when something looks wrong
 | NIP-82 events of our own | ✔ `kind 32267` app, `30063` release, `3063` assets — useful as the `asset_url` source, and a second, independent verification path |
 | Certificate claim on Zapstore | ✘ not created yet |
 | `zapstore.yaml` | ✘ not created yet (deliberately: it encodes the publisher decision) |
+| ngit `--zapstore-relay` publishing | ✔ flag exists in ngit 3.2.0 · ? untested against the catalog relay |
 
 ## 5. Recommended path for the next round
 
@@ -191,6 +215,10 @@ zsp check                      # when something looks wrong
    the certificate fingerprint and the `versionCode` against the NIP-82 manifest
    before calling `zsp`, plus a note in `docs/RELEASE.md`. Keep the claim renewal
    (≈2 years) as a calendar item — no pipeline can do it.
+
+**Cheap experiment to run once the claim exists:** publish 0.8.5 with
+`ngit release app init --zapstore-relay` and see whether `zsp check` reports the
+listing. If it does, `zapstore.yaml` + `zsp publish` can stay a fallback.
 
 **Open questions to settle with the user before doing any of it:**
 

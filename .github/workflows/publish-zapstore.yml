@@ -114,39 +114,68 @@ jobs:
           fi
           echo "Decoded keystore matches tpost-release.jks."
 
-          # ── 2. The password must open it (catches a trailing space) ──────────
-          if ! keytool -list -keystore "$TMP_DIR/release.keystore" -storepass:env KEYSTORE_PASSWORD >/dev/null 2>&1; then
-            echo "::error::KEYSTORE_PASSWORD does not open the keystore. Compare it with the Store password line of tpost-release-keystore-info.txt — a trailing space or newline is enough to fail."
+          # ── 2. The password must open it ─────────────────────────────────────
+          # Copying a line out of a text file usually brings its newline along,
+          # and a GitHub secret stores exactly what was pasted. Try the value as
+          # given, then without newlines, then fully trimmed; keep the first one
+          # the keystore actually opens with. Nothing is printed either way.
+          export KSPASS_RAW="$KEYSTORE_PASSWORD"
+          export KSPASS_NONL="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          export KSPASS_TRIM="$(printf '%s' "$KEYSTORE_PASSWORD" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
+
+          KS="$TMP_DIR/release.keystore"
+          STORE_PASS_VAR=""
+          for cand in KSPASS_RAW KSPASS_NONL KSPASS_TRIM; do
+            if keytool -list -keystore "$KS" -storepass:env "$cand" >/dev/null 2>&1; then
+              STORE_PASS_VAR="$cand"
+              break
+            fi
+          done
+          if [ -z "$STORE_PASS_VAR" ]; then
+            echo "::error::KEYSTORE_PASSWORD does not open the keystore (tried it as given, without newlines, and trimmed). Its length is ${#KEYSTORE_PASSWORD} characters; the Store password line of tpost-release-keystore-info.txt is 32. Re-paste it from that file."
             exit 1
           fi
+          case "$STORE_PASS_VAR" in
+            KSPASS_RAW)  : ;;
+            KSPASS_NONL) echo "::notice::Opened the keystore after stripping a newline from KEYSTORE_PASSWORD. Paste it without the trailing newline to keep this quiet." ;;
+            KSPASS_TRIM) echo "::notice::Opened the keystore after trimming whitespace from KEYSTORE_PASSWORD. Paste it without surrounding spaces." ;;
+          esac
 
           # ── 3. Export cert + key; accept the key password or the store one ───
+          export KEYPASS_RAW="$KEY_PASSWORD"
+          export KEYPASS_NONL="$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')"
+          export KEYPASS_TRIM="$(printf '%s' "$KEY_PASSWORD" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
+
           import_keystore() {
             rm -f "$TMP_DIR/signing.p12"
             keytool -importkeystore \
-              -srckeystore "$TMP_DIR/release.keystore" \
-              -srcstorepass:env KEYSTORE_PASSWORD \
+              -srckeystore "$KS" \
+              -srcstorepass:env "$STORE_PASS_VAR" \
               -srcalias "$KEY_ALIAS" \
               -srckeypass:env "$1" \
               -destkeystore "$TMP_DIR/signing.p12" \
               -deststoretype PKCS12 \
-              -deststorepass:env KEYSTORE_PASSWORD \
-              -destkeypass:env KEYSTORE_PASSWORD \
+              -deststorepass:env "$STORE_PASS_VAR" \
+              -destkeypass:env "$STORE_PASS_VAR" \
               -noprompt >/dev/null
           }
-          if ! import_keystore KEY_PASSWORD; then
-            echo "::warning::Import with KEY_PASSWORD failed; retrying with KEYSTORE_PASSWORD (this keystore uses one password for both)."
-            if ! import_keystore KEYSTORE_PASSWORD; then
-              echo "::error::Could not export the key. Aliases in the keystore (not secret):"
-              keytool -list -keystore "$TMP_DIR/release.keystore" -storepass:env KEYSTORE_PASSWORD 2>&1 | grep -iE "alias name|entry type" || true
-              echo "::error::Expected alias: tpost. Fix KEY_ALIAS / KEY_PASSWORD and re-run."
-              exit 1
-            fi
+
+          EXPORTED=""
+          for cand in KEYPASS_RAW KEYPASS_NONL KEYPASS_TRIM "$STORE_PASS_VAR"; do
+            if import_keystore "$cand"; then EXPORTED="$cand"; break; fi
+          done
+          if [ -z "$EXPORTED" ]; then
+            echo "::error::Could not export alias '$KEY_ALIAS' from the keystore. Aliases present (these are public):"
+            keytool -list -keystore "$KS" -storepass:env "$STORE_PASS_VAR" 2>&1 | grep -iE "alias name|entry type" || true
+            exit 1
+          fi
+          if [ "$EXPORTED" != "KEYPASS_RAW" ] && [ "$EXPORTED" != "$STORE_PASS_VAR" ]; then
+            echo "::notice::Exported with a whitespace-normalised key password."
           fi
           chmod 600 "$TMP_DIR/signing.p12"
 
-          openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:KEYSTORE_PASSWORD -clcerts -nokeys -out "$TMP_DIR/cert.pem"
-          openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:KEYSTORE_PASSWORD -nocerts -nodes -out "$TMP_DIR/key.pem"
+          openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -clcerts -nokeys -out "$TMP_DIR/cert.pem"
+          openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:"$STORE_PASS_VAR" -nocerts -nodes -out "$TMP_DIR/key.pem"
           chmod 600 "$TMP_DIR/cert.pem" "$TMP_DIR/key.pem"
 
           # ── 4. Pin the release identity: the proof is worthless if it is not ─

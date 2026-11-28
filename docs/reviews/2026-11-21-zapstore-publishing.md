@@ -1,9 +1,9 @@
 # Publishing T-Post to zapstore.dev — what it actually takes
 
-**Date:** 2026-11-21 · **Status:** **published.** T-Post 0.8.4 is live at
-<https://zapstore.dev/apps/social.tpost>. This document is the background and the
-record of what was actually needed; §9 is the outcome and §10 is what is left for a
-human to decide.
+**Date:** 2026-11-21 · **Status:** prepared, **not published.** An earlier attempt
+signed by the build host's key was retracted in full (§9). The listing has to be
+signed by the T-Post profile; §9 records what was learned and what was removed, §10
+is the exact remaining procedure.
 
 **Short version.** Zapstore no longer works the way the 0.7/0.8-era notes in this
 repo assumed. Publishing now means: install **zsp v2**, let the **wizard** create a
@@ -197,8 +197,8 @@ keep Zapstore a mirror of our own NIP-82 graph rather than a second source of tr
 | Keep-a-Changelog release notes | ✔ `CHANGELOG.md` |
 | A store-eligible build policy | ✔ after 0.8.4: F-Droid flavour scrapped, so the APK Zapstore gets is the APK everyone gets |
 | NIP-82 events of our own | ✔ `kind 32267` app, `30063` release, `3063` assets — useful as the `asset_url` source, and a second, independent verification path |
-| Certificate claim on Zapstore | ✔ created 2026-11-21, active until 2028-11-27 |
-| `zapstore.yaml` | ✔ committed (local arm64 APK as `release_source`, `metadata_sources: []`) |
+| Certificate claim on Zapstore | ✘ none — must be created by the T-Post profile |
+| `zapstore.yaml` | ✔ committed: `repository` (NIP-34 naddr), `release_source`, `metadata_sources: []` |
 | ngit `--zapstore-relay` publishing | ✔ flag exists in ngit 3.2.0 · ? untested against the catalog relay |
 
 ## 5. Recommended path for the next round
@@ -242,61 +242,85 @@ listing. If it does, `zapstore.yaml` + `zsp publish` can stay a fallback.
 
 ---
 
-## 9. Outcome: what it took, in order
+## 9. What happened on the first attempt, and why it was retracted
 
-Everything below ran on the build host, non-interactively, in about fifteen minutes.
+The mechanics worked: `zsp` v2.1.0 published the asset, release, application and
+NIP-C1 claim events in one pass, the catalog relay verified the APK in about three
+minutes, and `zapstore.dev/apps/social.tpost` rendered. **It was still wrong**, for
+two reasons:
 
-1. **`zsp` v2.1.0** downloaded from its GitHub release and verified by SHA-256
-   (`28160de6…4125`). `zsp check <apk>` confirmed the APK the release published:
-   `social.tpost`, `0.8.4`, version code `142`, certificate
-   `7b6945b7…7474f7`, `listed: false`, `proof: null`.
-2. **`hotbox` 0.1.0** (zapstore's local signer) created a vault holding two things:
-   the publishing **nsec** and the **Android release keystore**. That is what makes
-   the claim possible without a human pasting a keystore password into `zsp`: zsp
-   asks hotbox for the NIP-C1 signature over a local socket.
-3. **`zsp publish`** with `SIGN_WITH=bunker://…`, `HOTBOX_SOCKET` and `HOTBOX_PIN`
-   signed and published five events in one pass — `3063` (asset), `30063` (release),
-   `32267` (application), **`30509` (the C1 claim)** and Blossom `24242` auths — and
-   uploaded the APK to `cdn.zapstore.dev`.
-4. **The relay verified it in ~3 minutes.** `zsp check` then reported
-   `listed: true`, `published_version_code: 142`, and
-   `proof.owner: npub1xs0fk7a…hv7ykz`, `expires_at: 2028-11-27T20:15:05Z`.
-   <https://zapstore.dev/apps/social.tpost> serves
-   *"T-Post for Android — Zapstore"* with the 0.8.4 badge.
+1. **The claim was signed by the wrong identity.** It named the build host's key
+   (`npub1xs0fk7a…hv7ykz`), not the T-Post profile. The claim *is* the developer
+   identity on Zapstore — it carries the name, the followers and the zaps — so a
+   claim from a build key creates a listing that belongs to the wrong entity. The
+   project owner has to sign it.
+2. **The listing had no source.** `zapstore.yaml` carried no `repository`, so the app
+   page showed no source at all. zsp v2 accepts a **NIP-34 naddr** there, which is
+   what T-Post needs: its canonical home is a Nostr repository on ngit, not a code
+   forge (there is no GitHub mirror to point at).
 
-Release event id: `3b2d43d73eadb3022d061802a23c037f756e859a0a735bf66a250c48491f6137`.
+### Retraction (complete, verifiable)
 
-Two corrections to the earlier assumptions in this document:
+```bash
+nak event -k 5 --sec <build-host key> \
+  -t e=<app 32267 id> -t e=<asset 3063 id> -t e=<release 30063 id> \
+  -t a=32267:<pubkey>:social.tpost -t a=30063:<pubkey>:social.tpost@0.8.4 \
+  wss://relay.zapstore.dev
+nak event -k 5 --sec <build-host key> \
+  -t e=<claim 30509 id> -t a=30509:<pubkey>:<cert hash> -t k=30509 \
+  wss://relay.zapstore.dev
+```
 
-- **`zsp` v2 has no non-interactive claim command.** `zsp` (the wizard) is
-  TTY-only, and `zsp publish --help` has no keystore flags. The claim is reachable
-  from CI only through **hotbox**, which is why hotbox is part of the answer rather
-  than an optional extra. (zsp's `loadIdentityMaterial` does support
-  `KEYSTORE_PASSWORD` + `--key-alias` non-interactively, but no subcommand exposes it
-  except the wizard.)
-- **`ngit --zapstore-relay` is not a shortcut for the claim.** It can publish the
-  app/release events to the catalog relay, but the relay still wants a `30509` proof,
-  and ngit has no command that signs one.
+Verified after: `nak req` returns **zero** events of those kinds from that pubkey on
+`relay.zapstore.dev`, and `zsp check` reports `listed: false`, `proof: null`,
+`published_version_code: 0`. The signing vault created for that run (which held the
+release keystore and a build key) was deleted, so no signing material from it
+remains on the build host.
 
-## 10. What is left for a human
+The uploaded APK blob on `cdn.zapstore.dev` is content-addressed and still exists;
+it is unreachable from any listing and is byte-identical to the APK on Blossom
+(`fde80d2f…`).
 
-The technical work is done; these are decisions and hygiene, not blockers.
+### What the first attempt did teach
 
-1. **Own the identity.** The claim is owned by `npub1xs0fk7a…hv7ykz` — the key that
-   signs T-Post's releases and NIP-82 events, so the listing and the release graph
-   agree. If T-Post's public identity is a different npub, claim again from the app
-   page with that key (or re-run the wizard) and add this key as a delegate; zaps and
-   followers then attach to the identity you actually use.
-2. **Recreate the signing vault on your own machine.** It holds the release
-   keystore's private key and the nsec, and it lives only on the build host
-   (`hotbox` vault + `~/.keys/hotbox/zapstore.key` + password). Nothing needs to be
-   shared with me for future releases — ordinary publishes only need `SIGN_WITH`.
-3. **Put a reminder on 2028-11-27.** The claim expires then; renew it by running the
-   `zsp` wizard within 30 days of expiry. No pipeline can do this part.
-4. **Fill in the listing.** `zapstore.yaml` has name, summary, description, license,
-   website, tags and icon, but **no screenshots** (`images:` is unset) — real ones are
-   the single biggest improvement left. Adding a `fastlane/metadata/android/` tree
-   would also let zsp enrich the listing automatically in future.
-5. **Decide the follow-up.** Either keep `zsp publish` as the release step (now one
-   command: `scripts/publish-zapstore.sh`), or test `ngit … --zapstore-relay` on the
-   next version so Zapstore mirrors our own NIP-82 graph.
+- **`zsp` v2 has no non-interactive claim command.** The wizard is TTY-only and
+  `publish` takes no keystore flags, so a headless claim needs `hotbox` (zapstore's
+  local signer) to answer the signature request over a socket. That is *how* the
+  mistake was possible — and it is exactly why the claim belongs to a human step.
+- **`zsp check` is the only honest status.** `zsp publish` exits 0 with
+  `"status": "pending"` whether or not the relay will accept the result.
+- **`ngit --zapstore-relay` is not a shortcut** for the claim; the relay wants a
+  `30509` proof regardless, and ngit cannot sign one.
+
+## 10. The remaining procedure (owner-signed)
+
+Everything else is ready: `zapstore.yaml` (with `repository`), the release APK, and
+`scripts/publish-zapstore.sh`, which now refuses to run unless the claim exists and
+belongs to `ZAPSTORE_OWNER_NPUB` (default `npub13c0ralhk…`, the repository owner).
+
+1. On a machine with the release keystore and the T-Post key:
+
+   ```bash
+   zsp      # wizard → pick the APK → "Prove it's yours" → keystore once
+   ```
+
+   That creates the claim under the T-Post profile and confirms `zapstore.yaml`.
+2. Publish:
+
+   ```bash
+   SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh        # or bunker://…
+   # equivalently: SIGN_WITH='…' zsp publish -q
+   ```
+3. Confirm:
+
+   ```bash
+   zsp check -s ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
+   ```
+
+   `listed: true`, `proof.owner` = the T-Post profile, `published_version_code: 142`.
+4. Put a reminder on the claim's expiry (two years out from step 1) — renewal is the
+   one thing no pipeline can do.
+
+Still open, and a product decision rather than a technical one: whether T-Post's
+**NIP-82 release events** should also be signed by the T-Post profile instead of a
+build key, so the software provenance and the store listing agree.

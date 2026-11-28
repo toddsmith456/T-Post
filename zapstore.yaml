@@ -1,21 +1,31 @@
 # Zapstore listing for T-Post (social.tpost).
 #
-# Written by hand rather than by the zsp wizard, because the T-Post release graph
-# lives on Nostr (NIP-82 + Blossom), not on a code forge: there is no GitHub
-# repository for zsp to read metadata from, so the listing is explicit here and
-# `metadata_sources: []` keeps zsp from looking.
+# PUBLISHING IS THE PROJECT OWNER'S ACTION. This file is ready, but the listing,
+# the release and the NIP-C1 claim must all be signed by the T-Post profile — see
+# "How to publish" below. It was published once from a build-host key and that has
+# been retracted (kind 5 deletions on relay.zapstore.dev, 2026-11-21).
 #
-# Publish:
-#   SIGN_WITH='bunker://…' zsp publish --quiet
-# From a downloaded APK instead of a local build:
-#   SIGN_WITH='bunker://…' zsp publish --quiet -s ./T-Post-<version>-direct-arm64-v8a-release.apk
+# How to publish (from a machine holding the release keystore):
+#   zsp                                  # wizard: claim the app with YOUR key,
+#                                        # then it writes/reuses this file
+#   SIGN_WITH='nsec1…' zsp publish -q    # or SIGN_WITH='bunker://…'
+# or, once the claim exists:
+#   SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh
 #
-# The APK's signing certificate must hold an active NIP-C1 claim from SIGN_WITH's
-# pubkey. The claim is created once by `zsp` (the wizard) or by hotbox; see
-# docs/reviews/2026-11-21-zapstore-publishing.md.
+# `repository` is what the app page shows as the source, and what lets Zapstore
+# verify where T-Post comes from. T-Post's canonical home is a NIP-34 repository
+# on ngit (relay.ngit.dev), not a code forge, so this is the repo's naddr:
+#   naddr1qqr9gt2sdaehgq3q3c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcysxpqqqpmejv08vuz
+#   → kind 30617, owner npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8,
+#     identifier "T-Post"   (https://gitworkshop.dev/<owner>/relay.ngit.dev/T-Post)
+# zsp v2 parses a NIP-34 naddr (or the gitworkshop URL form) here; without it the
+# listing renders with no source at all, which is what went wrong the first time.
+repository: naddr1qqr9gt2sdaehgq3q3c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcysxpqqqpmejv08vuz
 
 # Zapstore asks for one complete arm64-v8a APK per release. This path is stable
-# across versions (the version lives in the APK, not the filename).
+# across versions (the version lives in the APK, not the filename). When publishing
+# from an already-published APK instead of a local build, override it:
+#   zsp publish -q -s ./T-Post-<version>-direct-arm64-v8a-release.apk
 release_source: ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
 
 name: T-Post
@@ -52,7 +62,7 @@ tags:
 icon: ./docs/icon/tpost-icon-1024.png
 release_notes: ./CHANGELOG.md
 
-# No fastlane tree, no forge, no Play listing: everything above is the metadata.
+# No fastlane tree and no forge for zsp to read: everything above is the metadata.
 metadata_sources: []
 
 channel: main

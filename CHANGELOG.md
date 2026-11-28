@@ -91,13 +91,16 @@ than adding a second, competing limit:
 Covered by `LinkedMediaDownloaderTest` (`buildVideoFormatSelector_neverExceedsTheCapEvenWithRemovedQuality`,
 `buildCliArgs_dropsExplicitStreamAbove720p`, `availableHeights_hidesStreamsAboveTheCap`).
 
-### Added — published on Zapstore (zapstore.dev)
+### Added — Zapstore packaging, ready for the owner to sign
 
-T-Post 0.8.4 is listed at <https://zapstore.dev/apps/social.tpost>, published with
-`zsp publish` and a NIP-C1 claim that binds the APK certificate to
-`npub1xs0fk7a…hv7ykz` (active until 2028-11-27). `zapstore.yaml` is committed, and
-`scripts/publish-zapstore.sh` makes the next release a single command that refuses
-to publish an APK the relay would reject. Background and the identity decision:
+`zapstore.yaml` is correct for zsp v2 and carries `repository` as the repository's
+NIP-34 naddr, so the app page shows a real source instead of none.
+`scripts/publish-zapstore.sh` verifies the APK (package, `versionName`, per-ABI
+`versionCode`, release certificate, owner pubkey) and publishes in one command.
+
+The listing itself is **not** published: an attempt signed by the build host's key
+was retracted in full — application, release, asset and NIP-C1 claim — because the
+T-Post profile has to be the one signing. See
 `docs/reviews/2026-11-21-zapstore-publishing.md`.
 
 ## [0.8.3] — 2026-11-21

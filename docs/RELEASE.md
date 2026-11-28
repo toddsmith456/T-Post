@@ -23,31 +23,39 @@ Use the helper for every release — it increments both values together:
 
 ## Publishing to Zapstore (zapstore.dev)
 
-Since 0.8.4 every Android release is mirrored to Zapstore. It is one command, and it
-does **not** need the signing keystore — only the Nostr key that owns the app's
-certificate claim.
+**The T-Post profile signs the listing.** Not a build host, not CI with a borrowed
+key: the NIP-C1 claim binds the APK certificate to one npub, and that npub is the
+app's developer identity on Zapstore — its name, followers and zaps.
+
+One-time, on a machine that holds the release keystore (`.jks`) and the T-Post key:
 
 ```bash
-SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh            # or bunker://…
+zsp        # wizard → "Prove it's yours" → pick the APK, give your keystore once
 ```
 
-The script verifies the arm64-v8a APK (package, `versionName`, per-ABI
-`versionCode`, release certificate) and refuses to spend a publish attempt on an
-APK the relay would reject, then calls `zsp publish --quiet`. Zapstore answers
-`pending` while its catalog relay reads the APK itself (certificate, ABI, version
-code); the listing appears at `zapstore.dev/apps/social.tpost` a few minutes later.
+That publishes the claim (kind 30509, valid two years) and writes `zapstore.yaml`.
+Afterwards every release is one command and **no keystore**:
+
+```bash
+SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh          # or bunker://…
+```
+
+The script checks package, `versionName`, the per-ABI `versionCode`, the release
+certificate and — when `ZAPSTORE_OWNER_NPUB` is set — that the claim belongs to the
+expected profile, then runs `zsp publish --quiet`. Zapstore answers `pending` while
+its relay reads the APK itself (certificate, ABI, version code); the listing appears
+a few minutes later at `zapstore.dev/apps/social.tpost`.
 
 ```bash
 zsp check -s ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
 ```
 
-prints the listing state and the active claim. Do that before assuming a release
-landed: `zsp` exits 0 even when it publishes nothing.
+prints `listed`, `proof.owner` and the published version code. Always check it:
+`zsp` exits 0 even when it published nothing.
 
-The one-time setup — the **NIP-C1 claim** that binds the APK certificate
-`7b6945b7…7474f7` to the publishing pubkey — is created by the `zsp` wizard (or by
-`hotbox` + `zsp publish`). It lives on the relay for two years; renew it before
-2028-11-27 by running the wizard again. Full background:
+`zapstore.yaml` must keep `repository` (the repo's NIP-34 naddr) — without it the
+listing shows no source. Renew the claim before it expires by running the wizard
+again; no pipeline can do that step. Background and troubleshooting:
 [reviews/2026-11-21-zapstore-publishing.md](reviews/2026-11-21-zapstore-publishing.md).
 
 ## One-time setup: release signing key

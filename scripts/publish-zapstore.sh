@@ -15,7 +15,11 @@
 #   SIGN_WITH='nsec1…'     ./scripts/publish-zapstore.sh dist/zapstore/T-Post-0.8.4-…apk
 #
 # Environment:
-#   SIGN_WITH            required — bunker:// (recommended) or nsec1…
+#   SIGN_WITH            required — bunker:// (recommended) or nsec1… The identity
+#                        that owns the app's claim, i.e. the T-Post profile. Never a
+#                        borrowed or build-host key: the claim is the listing's
+#                        developer identity.
+#   ZAPSTORE_OWNER_NPUB  npub that must own the claim (default: the T-Post profile)
 #   HOTBOX_SOCKET/PIN    optional — lets zsp create/renew the NIP-C1 claim
 #   EXPECTED_CERT_SHA256 override for the certificate check
 #   SKIP_PUBLISH=1       run every check, then stop (for CI rehearsal)
@@ -29,6 +33,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEFAULT_EXPECTED_CERT="7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-$DEFAULT_EXPECTED_CERT}"
+# The profile that owns T-Post on Zapstore. A listing published from any other key
+# is the wrong listing, even when it verifies — that mistake has been made once.
+DEFAULT_OWNER_NPUB="npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8"
+OWNER_NPUB="${ZAPSTORE_OWNER_NPUB:-$DEFAULT_OWNER_NPUB}"
 
 die() { echo "publish-zapstore: $*" >&2; exit 1; }
 info() { echo "publish-zapstore: $*"; }
@@ -75,8 +83,26 @@ if (apk.get("certificate_hash") or "").lower() != want_cert:
 published = doc.get("published_version_code") or 0
 if want_code <= published:
     problems.append(f"versionCode {want_code} is not greater than the published {published}")
+proof_owner = (doc.get("proof") or {}).get("owner")
+listed = doc.get("listed")
 print("publish-zapstore: listing state: listed=%s proof=%s published_code=%s" % (
-    doc.get("listed"), (doc.get("proof") or {}).get("owner"), published))
+    listed, proof_owner, published))
+
+# The claim decides who T-Post's developer identity on Zapstore is. Publishing a
+# release under a claim that names a different profile is the wrong listing, so
+# refuse it unless the owner is explicitly overridden.
+if proof_owner and want_owner and proof_owner != want_owner:
+    problems.append(
+        f"the claim is owned by {proof_owner}, not by {want_owner} — "
+        f"re-claim with the T-Post profile (or set ZAPSTORE_OWNER_NPUB to acknowledge)"
+    )
+# No claim yet means the keystore work has not been done. Publishing first would
+# spend an attempt on a release the relay is required to refuse.
+if not proof_owner:
+    problems.append(
+        "no active NIP-C1 claim for this certificate — run `zsp` (the wizard) once "
+        "with the release keystore and the T-Post profile, then re-run this script"
+    )
 if problems:
     print("publish-zapstore: refusing to publish:", file=sys.stderr)
     for p in problems:

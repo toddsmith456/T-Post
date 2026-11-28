@@ -1,4 +1,4 @@
-// Non-interactive Zapstore v2 publisher for T-Bone fork.
+// Non-interactive Zapstore v2 publisher for T-Post.
 //
 // Uses the official github.com/zapstore/zsp/v2 library to fetch the latest
 // signed release APK from GitHub, optionally create/renew the NIP-C1 ownership
@@ -244,7 +244,7 @@ func ensureDeterministicBunkerClientKey(signWith string) error {
 	}
 
 	mac := hmac.New(sha256.New, []byte(signWith))
-	_, _ = mac.Write([]byte("tbone-zsp-bunker-client-v1"))
+	_, _ = mac.Write([]byte("tpost-zsp-bunker-client-v1"))
 	clientKey := hex.EncodeToString(mac.Sum(nil))
 	clientPubkey, err := gonostr.GetPublicKey(clientKey)
 	if err != nil {

@@ -1,0 +1,15 @@
+GitHub release trigger — T-Post 0.8.4
+
+Touching a file under .github/release/ runs .github/workflows/github-release.yml,
+which creates the GitHub release (tag v0.8.4 already exists) and attaches exactly
+one asset: T-Post-0.8.4-direct-arm64-v8a-release.apk.
+
+APK bytes come from the content-addressed blob that the retracted Zapstore publish
+uploaded:
+  https://cdn.zapstore.dev/fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c
+SHA-256 is verified in the workflow, so the download cannot be substituted:
+  fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c
+
+Why a trigger file: the deploy key used to push can create commits, and a push is
+the only way to start a workflow without an API token. The job is idempotent: if the
+release already exists it exits without touching it.

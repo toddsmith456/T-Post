@@ -1,0 +1,93 @@
+name: GitHub release
+
+# Creates a GitHub release with the arm64-v8a APK so Zapstore's indexer has a
+# public release to follow (see docs/RELEASE.md). Idempotent: if the release
+# already exists, nothing happens.
+#
+# Started by touching anything under .github/release/, or by hand from the
+# Actions tab. The APK is fetched from a content-addressed blob and checked
+# against a pinned SHA-256 before it is uploaded.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/release/**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (must already exist)"
+        required: true
+        default: "v0.8.4"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-release
+  cancel-in-progress: false
+
+env:
+  TAG: v0.8.4
+  VERSION: 0.8.4
+  ASSET: T-Post-0.8.4-direct-arm64-v8a-release.apk
+  SHA256: fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c
+  SOURCE_URL: https://cdn.zapstore.dev/fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Skip when the release already exists
+        id: exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch the APK
+        if: steps.exists.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$ASSET" "$SOURCE_URL"
+          echo "$SHA256  $ASSET" | sha256sum -c -
+          ls -l "$ASSET"
+
+      - name: Release notes from the changelog
+        if: steps.exists.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { f=1; next }
+            f && /^## \[/ { exit }
+            f { print }
+          ' CHANGELOG.md > notes.md
+          # Trim trailing blank lines so the release body ends cleanly.
+          python3 -c "import sys;p='notes.md';t=open(p).read().rstrip()+'\\n';open(p,'w').write(t)"
+          if [ ! -s notes.md ]; then
+            echo "T-Post $VERSION" > notes.md
+          fi
+          printf '\n---\n\nInstall: download the APK below. Zapstore and Obtainium pick up\nnew versions automatically once the release is published.\n' >> notes.md
+          head -20 notes.md
+
+      - name: Create the release
+        if: steps.exists.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$ASSET" \
+            --title "T-Post $VERSION" \
+            --notes-file notes.md \
+            --verify-tag
+          gh release view "$TAG" >> "$GITHUB_STEP_SUMMARY"

@@ -32,7 +32,8 @@ So the flow is:
 
 1. Publish a GitHub release on <https://github.com/toddsmith456/T-Post> with **one**
    asset: `T-Post-<version>-direct-arm64-v8a-release.apk` (the 64-bit ARM build —
-   that is the only architecture the catalog accepts today).
+   that is the only architecture the catalog accepts today). v0.8.4 is already done:
+   <https://github.com/toddsmith456/T-Post/releases/tag/v0.8.4>.
 2. That is it. The indexer reads the release, fetches the APK, and publishes the
    version under T-Post's listing, shown as developed by the profile that holds the
    claim. A few minutes to an hour later it appears in the app and on the site.

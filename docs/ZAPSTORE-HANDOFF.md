@@ -22,6 +22,11 @@ From now on, **a GitHub release is the publish step**. Attach one APK
 <https://github.com/toddsmith456/T-Post> and the Zapstore indexer publishes it under
 T-Post's listing. No zsp, no CI, no keystore — once the claim exists.
 
+That is already true for 0.8.4: the release is live at
+<https://github.com/toddsmith456/T-Post/releases/tag/v0.8.4> with exactly one asset,
+and `zsp check` (no arguments) now reads it and resolves versionCode 142, certificate
+`7b6945b7…`, SHA-256 `fde80d2f…`. Nothing else has to be uploaded for this version.
+
 The claim is the only thing that needs this document, and it happens **once** (plus a
 renewal in about two years). If <https://zapstore.dev/apps/social.tpost> is already
 listed but unclaimed, you can even do it on the website: **Claim this app** → sign in
@@ -38,7 +43,7 @@ level of the workspace unless a path is shown.
 
 | File | Path | SHA-256 (check after download) |
 |---|---|---|
-| The APK | `T-Post/dist/zapstore/T-Post-0.8.4-direct-arm64-v8a-release.apk` | `fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c` |
+| The APK | no longer needed from here — it is the asset on the [v0.8.4 release](https://github.com/toddsmith456/T-Post/releases/tag/v0.8.4) (`fde80d2f…`), or `T-Post/dist/zapstore/…` in this workspace | `fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c` |
 | The keystore | `tpost-release.jks` | `74843ba4eb48e8165e50dc2cbf22f5562b162cd592200d68c6085060f8398dfa` |
 | The passwords | `tpost-release-keystore-info.txt` | `462464c3e55b78a6f7baa2d492399c96900971be13dd872d247b552170a68006` |
 | The public cert | `tpost-release-cert.pem` | `204c78e89da4328868a608bf501e6923eccfa872583ba6d8aefd0c3811459d73` |
@@ -132,7 +137,7 @@ What you see, and exactly what to do:
 
 | # | Prompt | Your action |
 |---|---|---|
-| 1 | **Where is your APK?** | press **Enter** (the default is the path from step 5). If it shows a `app/build/outputs/...` path, paste the real APK path instead. |
+| 1 | **Where is your APK?** | press **Enter** — `zapstore.yaml` now has no `release_source`, so zsp reads the newest GitHub release by itself. (A local path works too.) |
 | 2 | *"Checking the repository https://github.com/toddsmith456/T-Post…"* | nothing to do — this is a plain HTTPS remote and it passes. If you instead see a warning plus **Keep this repository?**, answer **Yes**. |
 | 3 | ~~"Where should the listing text come from?"~~ | not shown — `metadata_sources: []` in `zapstore.yaml` means "the file is the metadata". |
 | 4 | *"Checking whether T-Post is on Zapstore…"* → `not listed` | nothing to do. |

@@ -23,9 +23,10 @@ Use the helper for every release — it increments both values together:
 
 ## Publishing to Zapstore (zapstore.dev)
 
-**The T-Post profile signs the listing.** Not a build host, not CI with a borrowed
-key: the NIP-C1 claim binds the APK certificate to one npub, and that npub is the
-app's developer identity on Zapstore — its name, followers and zaps.
+**The T-Post profile signs the listing** — `npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8`,
+the repository owner. Not a build host, not CI with a borrowed key: the NIP-C1 claim
+binds the APK certificate to one npub, and that npub is the app's developer identity
+on Zapstore — its name, followers and zaps.
 
 One-time, on a machine that holds the release keystore (`.jks`) and the T-Post key:
 
@@ -40,9 +41,10 @@ Afterwards every release is one command and **no keystore**:
 SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh          # or bunker://…
 ```
 
-The script checks package, `versionName`, the per-ABI `versionCode`, the release
-certificate and — when `ZAPSTORE_OWNER_NPUB` is set — that the claim belongs to the
-expected profile, then runs `zsp publish --quiet`. Zapstore answers `pending` while
+The script checks package, `versionName`, the per-ABI `versionCode` and the release
+certificate, then refuses to publish unless the claim exists and is owned by
+`ZAPSTORE_OWNER_NPUB` (default: the T-Post profile above). Only then does it run
+`zsp publish --quiet`. Zapstore answers `pending` while
 its relay reads the APK itself (certificate, ABI, version code); the listing appears
 a few minutes later at `zapstore.dev/apps/social.tpost`.
 

@@ -33,8 +33,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEFAULT_EXPECTED_CERT="7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-$DEFAULT_EXPECTED_CERT}"
-# The profile that owns T-Post on Zapstore. A listing published from any other key
-# is the wrong listing, even when it verifies — that mistake has been made once.
+# The T-Post profile: the repository owner, and the only key that may claim this app.
+# A listing published from any other key is the wrong listing even when it verifies —
+# that mistake has been made once and had to be retracted with kind 5 deletions.
 DEFAULT_OWNER_NPUB="npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8"
 OWNER_NPUB="${ZAPSTORE_OWNER_NPUB:-$DEFAULT_OWNER_NPUB}"
 

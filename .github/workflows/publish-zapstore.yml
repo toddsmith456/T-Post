@@ -96,33 +96,68 @@ jobs:
           mkdir -p "$TMP_DIR"
           chmod 700 "$TMP_DIR"
 
+          # ── 1. The pasted secret must be the whole file ──────────────────────
+          # Whitespace never appears in base64, so strip wrapping/trailing noise.
+          KEYSTORE_BASE64="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')"
+          echo "KEYSTORE_BASE64 is ${#KEYSTORE_BASE64} characters (expected 5728)."
+          if [ "${#KEYSTORE_BASE64}" -ne 5728 ]; then
+            echo "::error::KEYSTORE_BASE64 is ${#KEYSTORE_BASE64} characters, expected 5728 — the secret is truncated or has extra text. Re-copy the whole value from github-secret-KEYSTORE_BASE64.txt."
+            exit 1
+          fi
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$TMP_DIR/release.keystore"
           chmod 600 "$TMP_DIR/release.keystore"
+          GOT="$(sha256sum "$TMP_DIR/release.keystore" | awk '{print $1}')"
+          WANT="74843ba4eb48e8165e50dc2cbf22f5562b162cd592200d68c6085060f8398dfa"
+          if [ "$GOT" != "$WANT" ]; then
+            echo "::error::The decoded keystore is not tpost-release.jks (sha256 $GOT, expected $WANT). The base64 was altered somewhere in transit."
+            exit 1
+          fi
+          echo "Decoded keystore matches tpost-release.jks."
 
-          keytool -importkeystore \
-            -srckeystore "$TMP_DIR/release.keystore" \
-            -srcstorepass:env KEYSTORE_PASSWORD \
-            -srcalias "$KEY_ALIAS" \
-            -srckeypass:env KEY_PASSWORD \
-            -destkeystore "$TMP_DIR/signing.p12" \
-            -deststoretype PKCS12 \
-            -deststorepass:env KEYSTORE_PASSWORD \
-            -destkeypass:env KEYSTORE_PASSWORD \
-            -noprompt
+          # ── 2. The password must open it (catches a trailing space) ──────────
+          if ! keytool -list -keystore "$TMP_DIR/release.keystore" -storepass:env KEYSTORE_PASSWORD >/dev/null 2>&1; then
+            echo "::error::KEYSTORE_PASSWORD does not open the keystore. Compare it with the Store password line of tpost-release-keystore-info.txt — a trailing space or newline is enough to fail."
+            exit 1
+          fi
+
+          # ── 3. Export cert + key; accept the key password or the store one ───
+          import_keystore() {
+            rm -f "$TMP_DIR/signing.p12"
+            keytool -importkeystore \
+              -srckeystore "$TMP_DIR/release.keystore" \
+              -srcstorepass:env KEYSTORE_PASSWORD \
+              -srcalias "$KEY_ALIAS" \
+              -srckeypass:env "$1" \
+              -destkeystore "$TMP_DIR/signing.p12" \
+              -deststoretype PKCS12 \
+              -deststorepass:env KEYSTORE_PASSWORD \
+              -destkeypass:env KEYSTORE_PASSWORD \
+              -noprompt >/dev/null
+          }
+          if ! import_keystore KEY_PASSWORD; then
+            echo "::warning::Import with KEY_PASSWORD failed; retrying with KEYSTORE_PASSWORD (this keystore uses one password for both)."
+            if ! import_keystore KEYSTORE_PASSWORD; then
+              echo "::error::Could not export the key. Aliases in the keystore (not secret):"
+              keytool -list -keystore "$TMP_DIR/release.keystore" -storepass:env KEYSTORE_PASSWORD 2>&1 | grep -iE "alias name|entry type" || true
+              echo "::error::Expected alias: tpost. Fix KEY_ALIAS / KEY_PASSWORD and re-run."
+              exit 1
+            fi
+          fi
           chmod 600 "$TMP_DIR/signing.p12"
 
           openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:KEYSTORE_PASSWORD -clcerts -nokeys -out "$TMP_DIR/cert.pem"
           openssl pkcs12 -in "$TMP_DIR/signing.p12" -passin env:KEYSTORE_PASSWORD -nocerts -nodes -out "$TMP_DIR/key.pem"
           chmod 600 "$TMP_DIR/cert.pem" "$TMP_DIR/key.pem"
 
-          # Pin the release identity: the proof is worthless if this is another key.
+          # ── 4. Pin the release identity: the proof is worthless if it is not ─
           CERT_SHA256="$(openssl x509 -in "$TMP_DIR/cert.pem" -outform DER | sha256sum | awk '{print $1}')"
           EXPECTED="7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
           if [ "$CERT_SHA256" != "$EXPECTED" ]; then
-            echo "::error::Extracted cert SHA-256 ($CERT_SHA256) does not match the T-Post release identity ($EXPECTED)"
+            echo "::error::Extracted cert SHA-256 ($CERT_SHA256) does not match the T-Post release identity ($EXPECTED). Wrong keystore."
             exit 1
           fi
           echo "Verified release signing certificate SHA-256: $CERT_SHA256"
+          ls -l "$TMP_DIR"
 
       - name: Claim and publish the latest release to Zapstore
         env:

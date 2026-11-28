@@ -1,6 +1,9 @@
 # Publishing T-Post to zapstore.dev — what it actually takes
 
-**Date:** 2026-11-21 · **Status:** prepared, **not published.** An earlier attempt
+**Date:** 2026-11-21 · **Status:** **published** — claim `0e8841029510…` authored by
+`npub13c0ralhk…`, valid to 2028-11-27; `zsp check` → `listed: true`,
+`published_version_code: 142`. The claim and the release came from
+`.github/workflows/publish-zapstore.yml`, which is the route that worked (§10). An earlier attempt
 signed by the build host's key was retracted in full (§9). The listing has to be
 signed by the T-Post profile; §9 records what was learned and what was removed, §10
 is the exact remaining procedure.
@@ -294,7 +297,22 @@ it is unreachable from any listing and is byte-identical to the APK on Blossom
 - **`ngit --zapstore-relay` is not a shortcut** for the claim; the relay wants a
   `30509` proof regardless, and ngit cannot sign one.
 
-## 10. The remaining procedure (owner-signed)
+## 10. What actually shipped: CI, not the wizard
+
+The route that worked is the one T-Bone already uses: a workflow with the release
+keystore in repository secrets and the owner's key as `ZAPSTORE_SIGN_WITH`. It
+extracts `cert.pem`/`key.pem` with keytool+openssl, checks them against the pinned
+certificate, and `scripts/zapstore-publish` (a small program over the zsp v2 library)
+creates the NIP-C1 proof from that key pair and publishes. One run, ~3 minutes, and
+the claim is the owner's — never a build host's.
+
+Two things cost four runs and are worth remembering: the password and alias secrets
+had been filled with the whole `tpost-release-keystore-info.txt`, and GitHub masks a
+secret in logs, so the failing alias printed as `***`. The step now normalises the
+password, reads it out of a pasted info file when the label survives, and resolves
+`KEY_ALIAS` against the aliases the keystore actually holds.
+
+### The older, manual procedure (kept for rotation and renewal)
 
 Everything else is ready: `zapstore.yaml` (with `repository`), the release APK, and
 `scripts/publish-zapstore.sh`, which now refuses to run unless the claim exists and

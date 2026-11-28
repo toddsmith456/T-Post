@@ -26,6 +26,11 @@ Use the helper for every release — it increments both values together:
 Once the app has a claim, **attaching the APK to a GitHub release is the whole
 publish step** — you do not have to run anything.
 
+**Status: live.** `social.tpost` is claimed by the T-Post profile (claim `0e884102…`,
+valid until 2028-11-27) and 0.8.4 is published — `zsp check` reports `listed: true`,
+`published_version_code: 142`. The claim was created by
+`.github/workflows/publish-zapstore.yml`, not by hand.
+
 Zapstore's default catalog runs an indexer that follows public release sources,
 GitHub among them ([zapstore.dev/help/security](https://zapstore.dev/help/security)).
 So the flow is:

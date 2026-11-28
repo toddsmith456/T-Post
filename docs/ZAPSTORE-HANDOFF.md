@@ -32,7 +32,12 @@ After that, publishing a release stays: attach the arm64 APK to a GitHub release
 (the *Release APK Matrix* workflow does that on every `v*` tag), and the catalog
 picks it up.
 
-## The manual route (only if you would rather do it by hand)
+## The manual route (historical — the app is already claimed)
+
+**Done 2026-11-21.** `social.tpost` is claimed by the T-Post profile (claim
+`0e884102…`, expires 2028-11-27) and 0.8.4 is live; `zsp check` says `listed: true`,
+`published_version_code: 142`. The CI workflow did it. Keep this section only for a
+certificate rotation or a claim that has expired.
 
 ## Step 1 — download 4 files from this workspace
 

@@ -1,82 +1,207 @@
-# Zapstore handoff — how *you* claim and sign T-Post
+# Zapstore: the exact steps, in order
 
-Plain-English runbook. Everything in the repo is ready; the one thing that cannot
-be automated or done by a build machine is the claim, because it must be signed by
-**your** APK signing keystore *and* published under **your** Nostr key.
+Every command below is literal. If a prompt isn't listed, it means you won't see it —
+`zapstore.yaml` already answers it.
 
-Status as of 2026-11-21: **nothing is on Zapstore.** An earlier listing published
-from a build-host key was retracted with kind 5 deletions (published_version_code
-back to 0, app page 404). The source field is fixed in `zapstore.yaml`.
+**Time:** about 5 minutes of typing plus 4 taps in your signer app.
+**Where:** on a computer you control (macOS or Linux), with a real terminal window.
+**Why it can't be me:** the claim is a signature made by the APK's signing key *and*
+by your Nostr key. I hold neither, and I shouldn't.
+
+Current status: nothing is on Zapstore (`zsp check` → `listed: false`, page 404).
+This procedure is what puts it there, under the T-Post profile.
 
 ---
 
-## What you need on the machine where you run this
+## Step 1 — download 4 files from this workspace
 
-1. **The APK**: `T-Post-0.8.4-direct-arm64-v8a-release.apk`
-   (versionCode 142, cert SHA-256 `7b6945b7…7474f7`).
-2. **The release keystore**: `tpost-release.jks`, alias `tpost`, with its password.
-   *This is the key that signed 0.8.4. Without it you cannot claim this APK, and
-   losing it means no future release can update over this one.*
-3. **`zsp` v2** on PATH (`zsp --version` should say 2.x).
-4. **A bunker URL for the T-Post profile** — npub
-   `npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8`.
-   In Amber: open the key → Connect → copy the `bunker://…` string, or create a
-   connection for `zsp`. Any NIP-46 signer works.
-5. A real terminal. The wizard is TTY-only; it will not run from a script.
+Click each file in the workspace file list, then Download. All four are at the top
+level of the workspace unless a path is shown.
 
-## Step 1 — claim the app (once, ~3 minutes + your approvals)
+| File | Path | SHA-256 (check after download) |
+|---|---|---|
+| The APK | `T-Post/dist/zapstore/T-Post-0.8.4-direct-arm64-v8a-release.apk` | `fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c` |
+| The keystore | `tpost-release.jks` | `74843ba4eb48e8165e50dc2cbf22f5562b162cd592200d68c6085060f8398dfa` |
+| The passwords | `tpost-release-keystore-info.txt` | `462464c3e55b78a6f7baa2d492399c96900971be13dd872d247b552170a68006` |
+| The public cert | `tpost-release-cert.pem` | `204c78e89da4328868a608bf501e6923eccfa872583ba6d8aefd0c3811459d73` |
+
+Put `tpost-release.jks` and the passwords somewhere durable (password manager,
+encrypted disk). This keystore *is* the app's identity from now on: it signed 0.8.4,
+and no future release can update over 0.8.4 without it. Tell me when you have them
+and I'll delete every copy from this workspace.
+
+## Step 2 — install `zsp`
 
 ```bash
-cd /path/to/T-Post        # a clone of nostr/main, c8435b0 or later
+# macOS or Linux, arm64 or x86-64:
+brew install zapstore/tap/zsp
+
+# no Homebrew:
+curl -L https://github.com/zapstore/zsp/releases/download/v2.1.0/zsp-2.1.0-linux-amd64 \
+  -o /usr/local/bin/zsp && chmod +x /usr/local/bin/zsp
+# (swap the filename for -darwin-arm64 or -linux-arm64 as needed)
+
+zsp --version      # want: 2.x
+```
+
+Optionally `brew install ngit` too — only so the repository check in step 6 doesn't
+warn. Not required.
+
+## Step 3 — prove the keystore matches the APK (15 seconds, do this first)
+
+```bash
+openssl pkcs12 -in tpost-release.jks -nokeys -clcerts \
+  -passin pass:"$(awk -F': *' '/^Store password/{print $2}' tpost-release-keystore-info.txt)" \
+  | openssl x509 -noout -fingerprint -sha256 -subject
+```
+
+(`keytool -list -v -keystore tpost-release.jks -alias tpost` does the same thing if
+you have a JDK 17 or newer; older keytools cannot read this PKCS#12 file.)
+
+Want exactly:
+
+```
+sha256 Fingerprint=7B:69:45:B7:8F:74:4B:97:60:26:FE:9A:68:0E:39:AA:0D:92:A6:8F:C4:1D:06:CA:3A:51:2F:79:97:44:74:F7
+subject=C=US, O=T-Post, CN=T-Post Release
+```
+
+If it doesn't match, stop: you have the wrong keystore, and the wizard will refuse
+anyway with "This keystore does not match the APK."
+
+## Step 4 — get your bunker URL
+
+In **Amber** (any NIP-46 signer works, e.g. nsec.app's *Create connection*):
+
+1. Make sure the key selected is the T-Post one —
+   `npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8`
+2. Tap the ⋮ / Connect menu for that key → create a connection named `zsp`.
+3. Copy the `bunker://…` string it shows you. Keep it in the clipboard.
+
+If the signer offers permissions, `sign_event` for kinds `30509`, `3063`, `30063` and
+`32267` is all `zsp` needs.
+
+## Step 5 — get the repo onto that machine
+
+You need a copy of `nostr/main` at commit `fb112f3` or later, because `zapstore.yaml`
+lives in it and `zsp` reads it from the current directory.
+
+```bash
+cd T-Post
+git log --oneline -1      # want fb112f3 or newer
+mkdir -p ~/zapstore-keys && mv ~/Downloads/tpost-release.jks ~/zapstore-keys/
+mv ~/Downloads/T-Post-0.8.4-direct-arm64-v8a-release.apk .
+```
+
+Point `release_source` at the APK you just moved, so the wizard's first prompt is
+already correct:
+
+```bash
+# macOS
+sed -i '' 's#^release_source:.*#release_source: ./T-Post-0.8.4-direct-arm64-v8a-release.apk#' zapstore.yaml
+# Linux
+sed -i 's#^release_source:.*#release_source: ./T-Post-0.8.4-direct-arm64-v8a-release.apk#' zapstore.yaml
+```
+
+## Step 6 — run the wizard, prompt by prompt
+
+```bash
+cd T-Post
 zsp
 ```
 
-Answer the prompts:
+What you see, and exactly what to do:
 
-| Prompt | Answer |
-|---|---|
-| Where is your APK? | path to `T-Post-0.8.4-direct-arm64-v8a-release.apk` |
-| repository check | it probes the NIP-34 repo on `relay.ngit.dev`; "Keep this repository?" → **yes** |
-| Nostr signer | **Paste a bunker:// URL (recommended)** → paste it |
-| Save this bunker URL to .env? | yes (`.env` is git-ignored, owner-readable) |
-| Signing keystore | `tpost-release.jks` + its password |
+| # | Prompt | Your action |
+|---|---|---|
+| 1 | **Where is your APK?** | press **Enter** (the default is the path from step 5). If it shows a `app/build/outputs/...` path, paste the real APK path instead. |
+| 2 | *"Checking the repository naddr1qq…"* then possibly a warning panel and **Keep this repository?** | **Yes.** The warning just means `git-remote-nostr` isn't installed on this machine; the source is still recorded in the listing. |
+| 3 | ~~"Where should the listing text come from?"~~ | not shown — `metadata_sources: []` in `zapstore.yaml` means "the file is the metadata". |
+| 4 | *"Checking whether T-Post is on Zapstore…"* → `not listed` | nothing to do. |
+| 5 | **Nostr signer** (two options) | pick **"Paste a bunker:// URL (recommended)"** |
+| 6 | **Bunker URL** | paste the `bunker://…` string from step 4, Enter. It is masked and never echoed. |
+| 7 | **Save this bunker URL to .env?** | **Yes** — so later releases don't ask. `.env` is written to `.gitignore`. |
+| 8 | **Keystore or certificate** | `~/zapstore-keys/tpost-release.jks` (Tab completes) |
+| 9 | **Keystore password** | the *Store password* from `tpost-release-keystore-info.txt` |
+| 10 | **Key alias** | not asked — the keystore holds exactly one key, `tpost`. |
+| 11 | *"Publishing your proof…"* | this is the claim going out (kind `30509`). |
+| 12 | **Publish T-Post 0.8.4 now?** | **Publish now** |
+| 13 | **How should new releases of T-Post reach Zapstore?** | **"Publish them yourself with zsp publish"** — a file on your disk is not a public release source, so indexer-managed updates can't work for this APK. |
 
-What happens: `zsp` signs a short message with the **keystore key** ("…that I control
-the following Nostr public key: <your npub>…"), wraps it in a kind `30509` event and
-signs that event with **your bunker**. The relay accepts it only if both halves agree,
-so the claim proves the person holding the APK signing key and the person holding the
-Nostr key are the same party. Expect **3–4 approval requests** in your signer app
-(asset, release, app metadata, claim). Approve them.
+Behind the scenes at prompt 11, `zsp` signs the sentence *"Verifying at … until …
+that I control the following Nostr public key: npub13c0ralhk…"* with the **keystore**,
+then signs the resulting event with **your bunker**. That's why both halves are needed
+exactly once.
 
-The claim is valid for **two years** from that moment and expires. Diarise the renewal
-— it needs the keystore again.
+## Step 7 — approve in your signer app
 
-## Step 2 — check it took
+Approve each request that appears, in order (4, occasionally 5 if a channel event
+goes with it):
+
+1. `kind 30509` — the ownership claim
+2. `kind 3063` — the APK asset
+3. `kind 30063` — the release `0.8.4`
+4. `kind 32267` — the app listing (the one that renders the page)
+
+If a prompt says the signer isn't connected, re-open the bunker connection in the app
+and press Enter in the terminal again.
+
+## Step 8 — verify it took
 
 ```bash
 zsp check -s ./T-Post-0.8.4-direct-arm64-v8a-release.apk
 ```
 
-Want: `"listed": true`, `"proof"` naming your npub, `"published_version_code": 142`.
-The catalog relay reads and verifies the APK itself, so the page can lag a few
-minutes: <https://zapstore.dev/apps/social.tpost>
+Want:
 
-## Step 3 — future releases: bunker only, no keystore
+```json
+"listed": true,
+"proof": { ... "owner": "npub13c0ralhk…" ... },
+"published_version_code": 142
+```
+
+Then open <https://zapstore.dev/apps/social.tpost> — the page lags a few minutes
+while the relay downloads and re-verifies the APK itself. You should see the
+repository link (the NIP-34 source), not "no source".
+
+Also worth 5 seconds:
+
+```bash
+git diff zapstore.yaml     # should show only the release_source line you edited
+```
+
+## Step 9 — every release after this (no keystore)
 
 ```bash
 SIGN_WITH='bunker://…' ./scripts/publish-zapstore.sh
 ```
 
-The script refuses to run if the claim is missing, if the claim belongs to a key other
-than `ZAPSTORE_OWNER_NPUB` (default: the T-Post profile), or if the versionCode is not
-higher than what is published. That guard exists because this went wrong once.
+If `.env` already holds `SIGN_WITH`, plain `./scripts/publish-zapstore.sh` works. The
+script refuses to publish when the claim is missing, when the claim belongs to a key
+other than the T-Post profile, or when the versionCode doesn't beat the live one.
 
-## Notes
+## Step 10 — diarise the renewal
 
-- **Never** paste an `nsec` into `zsp` — it doesn't take one, by design. Bunker only.
-- `zsp publish` exits 0 even when it publishes nothing. `zsp check` is the only
-  truthful status.
-- Keep the keystore and the bunker key apart: together they are full control of the
-  T-Post listing (name, followers, zaps).
-- The `repository` field in `zapstore.yaml` must stay — it is the repo's NIP-34 naddr,
-  and without it the page shows no source.
+The claim expires **two years** after step 6 (i.e. around November 2028). Renewal is
+the same wizard run again — it needs the keystore, so it can't live in CI. Put it in
+a calendar with a 30-day reminder.
+
+---
+
+## If something goes wrong
+
+| Message | Cause | Fix |
+|---|---|---|
+| `keystore password was incorrect` | used the key password for the store, or a typo | re-read `tpost-release-keystore-info.txt`; both passwords are the same string for this keystore |
+| `This keystore does not match the APK. No proof was changed` | wrong keystore file | repeat step 3 |
+| `the certificate key signed for a different Nostr key than SIGN_WITH` | the bunker is for a different npub than the one you intended | your signer app has the wrong key selected; the claim names whichever npub answers |
+| `An app whose repository Zapstore can't read is listed as closed source` | repository probe failed (no `git-remote-nostr`) | answer **Keep** anyway — the naddr is still published as the source |
+| `zsp publish` finished but the page still says unlisted | relay verified and rejected the asset | run `zsp check -s …` for the reason; usually a versionCode that doesn't beat `published_version_code` |
+| `no active NIP-C1 claim…` from `scripts/publish-zapstore.sh` | step 6 hasn't been done | do step 6 — the script can't create the claim |
+| `remote helper 'nostr' aborted session` (git push) | ngit relay session expired | `ngit account login --secret-storage file`, then push again |
+
+## Two rules
+
+- **No `nsec` anywhere.** The wizard only takes a bunker URL. Having the key in Amber
+  and the keystore in a password manager means neither half can leak on its own.
+- **The `repository:` line stays in `zapstore.yaml`.** It is the source the app page
+  shows; deleting it brings back the "no source" defect.

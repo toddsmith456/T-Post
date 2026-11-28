@@ -3,7 +3,6 @@ name: Release APK Matrix
 # Push a version tag such as v0.6.1 to build and publish the complete Android
 # release matrix:
 #   - direct (universal + arm64-v8a + armeabi-v7a + x86_64 + x86)
-#   - fdroid (reproducible FOSS universal, zero REQUEST_INSTALL_PACKAGES)
 #   - optional slim R8-minified universal APK
 # See docs/RELEASE.md.
 
@@ -69,7 +68,7 @@ jobs:
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDirectDebugUnitTest :app:testFdroidDebugUnitTest --stacktrace --no-configuration-cache
+          ./gradlew :app:testDirectDebugUnitTest --stacktrace --no-configuration-cache
 
       - name: Build and verify Android release APK matrix
         env:
@@ -117,7 +116,6 @@ jobs:
             echo "- \`T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk\` — modern 64-bit ARM phones (Obtainium / Zapstore default)."
             echo "- \`T-Post-${VERSION_NAME}-direct-armeabi-v7a-release.apk\` — legacy 32-bit ARM devices."
             echo "- \`T-Post-${VERSION_NAME}-direct-x86_64-release.apk\` & \`x86\` — Waydroid, ChromeOS, emulators."
-            echo "- \`T-Post-${VERSION_NAME}-fdroid-universal-release.apk\` — reproducible F-Droid / IzzyOnDroid build (strips \`REQUEST_INSTALL_PACKAGES\`)."
             echo "- \`T-Post-${VERSION_NAME}-direct-universal-slim-release.apk\` — R8-minified smaller APK."
             echo "- \`SHA256SUMS.txt\` — verify with \`sha256sum -c SHA256SUMS.txt\`."
           } > "$RUNNER_TEMP/notes.md"

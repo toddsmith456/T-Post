@@ -49,7 +49,7 @@ fun ToolsScreen(
     val summary by viewModel.summary.collectAsStateWithLifecycle()
 
     val bridgeSubtitle = when {
-        summary.totalBridges == 0 -> "Facebook · Bluesky · Mastodon · Telegram → Nostr"
+        summary.totalBridges == 0 -> "Facebook · Bluesky · Substack · MySpace · Telegram → Nostr"
         summary.activeBridges > 0 -> {
             val activeLabel = "${summary.activeBridges} active"
             val postsLabel = "${summary.totalSyncedPosts} post${if (summary.totalSyncedPosts == 1) "" else "s"} synced"

@@ -96,6 +96,12 @@ android {
         buildConfigField("boolean", "IS_MINIFIED", minifyRelease.toString())
     }
 
+    // Only one distribution remains. The `fdroid` flavor was scrapped in 0.8.4
+    // (see CHANGELOG): maintaining a second, self-updater-free build with its own
+    // manifest overlay cost more than it delivered, and Zapstore publishes the very
+    // same `direct` APK. The flavor *name* is kept because it is baked into a year of
+    // task names, output paths, release manifests and docs — renaming it to nothing
+    // would break all of them for no user-visible gain.
     flavorDimensions += "distribution"
     productFlavors {
         create("direct") {
@@ -103,13 +109,6 @@ android {
             isDefault = true
             buildConfigField("String", "DISTRIBUTION", "\"direct\"")
             buildConfigField("boolean", "ENABLE_SELF_UPDATER", "true")
-        }
-        create("fdroid") {
-            dimension = "distribution"
-            // F-Droid / IzzyOnDroid strict FOSS distribution:
-            // app/src/fdroid/AndroidManifest.xml strips REQUEST_INSTALL_PACKAGES.
-            buildConfigField("String", "DISTRIBUTION", "\"fdroid\"")
-            buildConfigField("boolean", "ENABLE_SELF_UPDATER", "false")
         }
     }
 

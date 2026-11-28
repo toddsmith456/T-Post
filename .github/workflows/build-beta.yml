@@ -53,7 +53,7 @@ jobs:
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: ./gradlew :app:assembleDirectBeta --stacktrace --no-configuration-cache
       - name: Run unit tests
-        run: ./gradlew :app:testDirectBetaUnitTest :app:testFdroidDebugUnitTest --stacktrace --no-configuration-cache
+        run: ./gradlew :app:testDirectBetaUnitTest --stacktrace --no-configuration-cache
       - name: Build and test production release variants
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/beta.keystore
@@ -62,15 +62,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: |
-          ./gradlew :app:assembleDirectRelease :app:assembleFdroidRelease :app:testDirectReleaseUnitTest --stacktrace --no-configuration-cache
+          ./gradlew :app:assembleDirectRelease :app:testDirectReleaseUnitTest --stacktrace --no-configuration-cache
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           AAPT="$(dirname "$TOOLS")/aapt2"
           "$TOOLS" verify --verbose --print-certs app/build/outputs/apk/direct/release/app-direct-universal-release.apk
           "$AAPT" dump badging app/build/outputs/apk/direct/release/app-direct-universal-release.apk | grep "package: name='social.tpost'"
-          if "$AAPT" dump permissions app/build/outputs/apk/fdroid/release/app-fdroid-universal-release.apk | grep -q 'REQUEST_INSTALL_PACKAGES'; then
-            echo '::error::fdroid APK must not declare REQUEST_INSTALL_PACKAGES'
-            exit 1
-          fi
       - name: Verify identity, signature and checksum
         run: |
           set -euo pipefail

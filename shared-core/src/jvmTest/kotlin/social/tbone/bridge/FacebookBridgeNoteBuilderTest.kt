@@ -238,4 +238,70 @@ class FacebookBridgeNoteBuilderTest {
         assertFalse(tag.any { it.startsWith("duration ") })
         assertFalse(tag.any { it.startsWith("image ") })
     }
+
+    @Test
+    fun buildsNip23LongFormArticleForSubstackPosts() {
+        val post = FacebookPostData(
+            fingerprint = "long1",
+            postId = "why-notes-are-not-articles",
+            createdAtSec = 1_795_000_000L,
+            text = "A short standfirst.",
+            permalinkUrl = "https://newsletter.substack.com/p/why-notes-are-not-articles",
+            longFormTitle = "Why notes are not articles",
+            longFormBody = "## A heading\n\nBody text with #nostr inside.",
+            longFormSummary = "A short standfirst.",
+        )
+
+        val event = FacebookBridgeNoteBuilder.buildLongFormNote(
+            pubkey = dummyPubkey,
+            post = post,
+            includeSourceLink = true,
+            nowSec = 1_795_000_100L,
+        )
+
+        assertEquals(EventKind.LONG_FORM_ARTICLE, event.kind)
+        assertEquals(30023, event.kind)
+        val tags = event.tags.map { row -> row.map { it.jsonPrimitive.content } }
+        assertEquals("why-notes-are-not-articles", tags.first { it[0] == "d" }[1])
+        assertEquals("Why notes are not articles", tags.first { it[0] == "title" }[1])
+        assertEquals("A short standfirst.", tags.first { it[0] == "summary" }[1])
+        assertEquals("1795000000", tags.first { it[0] == "published_at" }[1])
+        assertEquals("nostr", tags.first { it[0] == "t" }[1])
+        assertTrue(event.content.startsWith("## A heading"))
+        assertTrue(event.content.contains("https://newsletter.substack.com/p/why-notes-are-not-articles"))
+        // Addressable events must never be published as kind 1 notes.
+        assertFalse(event.kind == EventKind.TEXT_NOTE)
+    }
+
+    @Test
+    fun longFormDTagFallsBackToSlugifiedTitleThenFingerprint() {
+        val titled = FacebookPostData(
+            fingerprint = "fp1",
+            createdAtSec = 1_795_000_000L,
+            longFormTitle = "Hello, World!  Two",
+            longFormBody = "Body",
+        )
+        assertEquals(
+            "hello-world-two",
+            FacebookBridgeNoteBuilder.articleIdentifier(titled, "Hello, World!  Two"),
+        )
+        val untitled = FacebookPostData(
+            fingerprint = "0123456789abcdef0123456789abcdef",
+            createdAtSec = 1_795_000_000L,
+            longFormTitle = "!!!",
+            longFormBody = "Body",
+        )
+        assertEquals(
+            "0123456789abcdef0123456789abcdef",
+            FacebookBridgeNoteBuilder.articleIdentifier(untitled, "!!!"),
+        )
+        // A post whose body is truncated to nothing still gets a title rather than a blank article.
+        val titleless = FacebookBridgeNoteBuilder.buildLongFormNote(
+            pubkey = dummyPubkey,
+            post = FacebookPostData(fingerprint = "fp2", createdAtSec = 1_795_000_000L, longFormBody = "\n\n"),
+            nowSec = 1_795_000_100L,
+        )
+        val titleTag = titleless.tags.first { it[0].jsonPrimitive.content == "title" }
+        assertEquals("Untitled", titleTag[1].jsonPrimitive.content)
+    }
 }

@@ -42,7 +42,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Run Android unit tests (direct & fdroid)
+      - name: Run Android unit tests (direct)
         run: |
           ./gradlew :app:testDirectDebugUnitTest --no-daemon --no-configuration-cache
-          ./gradlew :app:testFdroidDebugUnitTest --no-daemon --no-configuration-cache

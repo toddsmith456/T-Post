@@ -7,10 +7,19 @@ import social.tbone.nostr.UnsignedEvent
 
 /**
  * Converts a scraped [FacebookPostData] plus its Blossom-hosted media into a
- * ready-to-sign Nostr kind-1 [UnsignedEvent].
+ * ready-to-sign [UnsignedEvent].
+ *
+ * Two shapes exist:
+ *  - [buildNote] — the default, a `kind 1` text note (Facebook, Bluesky, Telegram,
+ *    MySpace).
+ *  - [buildLongFormNote] — a **NIP-23 `kind 30023`** article, used for Substack.
+ *    An essay published as `kind 1` loses its title, its headings and, in most
+ *    clients, everything past a handful of paragraphs, so long-form sources are
+ *    routed here instead.
  *
  * Pure Kotlin (no android.* dependencies) so formatting, NIP-92 `imeta` tags,
- * NIP-12 `#hashtag` tags, and timestamp bounds are all JVM unit-tested.
+ * NIP-12 `#hashtag` tags, NIP-23 metadata tags and timestamp bounds are all JVM
+ * unit-tested.
  */
 object FacebookBridgeNoteBuilder {
 
@@ -179,6 +188,102 @@ object FacebookBridgeNoteBuilder {
             tags = tags,
             content = content,
         )
+    }
+
+    /**
+     * Builds a NIP-23 long-form article (`kind 30023`) from a long-form source post.
+     *
+     * Tags, per NIP-23:
+     *  - `d` — addressable identifier, derived from the source slug so re-syncing the
+     *    same article replaces the old event instead of duplicating it;
+     *  - `title`, `summary`, `published_at` — the article's identity in clients;
+     *  - `t` — hashtags, matching the note path;
+     *  - `imeta` — the same NIP-92 media tags as notes, so article images still
+     *    resolve to the user's own Blossom server.
+     *
+     * Content is Markdown (what NIP-23 consumers render), and the source link is
+     * appended only when the bridge asks for it, exactly like [buildNote].
+     */
+    fun buildLongFormNote(
+        pubkey: String,
+        post: FacebookPostData,
+        uploadedMedia: List<UploadedBridgeMedia> = emptyList(),
+        includeSourceLink: Boolean = false,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): UnsignedEvent {
+        val body = post.longFormBody?.trim().orEmpty()
+        val title = post.longFormTitle?.trim()?.takeIf { it.isNotEmpty() }
+            ?: body.lineSequence().firstOrNull { it.isNotBlank() }?.take(120)
+            ?: "Untitled"
+
+        val parts = mutableListOf<String>()
+        if (body.isNotEmpty()) parts += body
+        if (uploadedMedia.isNotEmpty()) parts += uploadedMedia.joinToString("\n") { it.url }
+        if (includeSourceLink) {
+            post.permalinkUrl?.trim()?.takeIf { it.startsWith("http") }?.let { parts += it }
+        }
+        val content = parts.joinToString("\n\n").trim()
+
+        val tags = mutableListOf<JsonArray>()
+        tags += JsonArray(listOf(JsonPrimitive("d"), JsonPrimitive(articleIdentifier(post, title))))
+        tags += JsonArray(listOf(JsonPrimitive("title"), JsonPrimitive(title)))
+
+        post.longFormSummary?.trim()?.takeIf { it.isNotEmpty() && it != body }?.let { summary ->
+            tags += JsonArray(listOf(JsonPrimitive("summary"), JsonPrimitive(summary)))
+        }
+        // NIP-23 wants the *original* publication time; the event's own createdAt is
+        // kept inside the relay-accepted window below.
+        if (post.createdAtSec > 0L) {
+            tags += JsonArray(
+                listOf(JsonPrimitive("published_at"), JsonPrimitive(post.createdAtSec.toString())),
+            )
+        }
+
+        post.contentWarning?.trim()?.takeIf { it.isNotEmpty() }?.let { cw ->
+            tags += JsonArray(listOf(JsonPrimitive("content-warning"), JsonPrimitive(cw)))
+        }
+
+        for (media in uploadedMedia) {
+            tags += imetaTag(media)
+        }
+
+        val seenTags = LinkedHashSet<String>()
+        for (m in HASHTAG_REGEX.findAll(content)) {
+            val tag = m.groupValues[1].lowercase()
+            if (seenTags.add(tag)) {
+                tags += JsonArray(listOf(JsonPrimitive("t"), JsonPrimitive(tag)))
+            }
+        }
+
+        val createdAt = when {
+            post.createdAtSec in (nowSec - MAX_BACKDATE_SEC)..nowSec -> post.createdAtSec
+            else -> nowSec
+        }
+
+        return UnsignedEvent(
+            pubkey = pubkey,
+            createdAt = createdAt,
+            kind = EventKind.LONG_FORM_ARTICLE,
+            tags = tags,
+            content = content,
+        )
+    }
+
+    /**
+     * Stable `d` tag value: the source slug when there is one (so the same article
+     * is replaceable across syncs), otherwise a slugified title. Never empty —
+     * `kind 30023` without `d` is not addressable.
+     */
+    internal fun articleIdentifier(post: FacebookPostData, title: String): String {
+        val slug = post.postId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: post.permalinkUrl?.trim()?.trimEnd('/')?.substringAfterLast('/')
+                ?.takeIf { it.isNotEmpty() }
+        if (slug != null) return slug.take(120)
+        val titleSlug = title.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .take(80)
+        return titleSlug.ifEmpty { post.fingerprint.take(32) }
     }
 
     /**

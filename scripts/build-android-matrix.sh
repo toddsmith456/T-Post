@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# build-android-matrix.sh — Build & verify the complete Phase 1 Android APK matrix:
+# build-android-matrix.sh — Build & verify the Android APK matrix:
 #   1. direct release (universal + arm64-v8a + armeabi-v7a + x86_64 + x86)
-#   2. fdroid release (universal, verified ZERO REQUEST_INSTALL_PACKAGES)
-#   3. direct beta    (universal, side-by-side package social.tpost.beta) [optional via INCLUDE_BETA=1]
+#   2. direct beta    (universal, side-by-side package social.tpost.beta) [optional via INCLUDE_BETA=1]
+#
+# The `fdroid` flavor was scrapped in 0.8.4; zapstore.dev publishes the `direct` APK.
 #
 # Usage:
 #   ./scripts/build-android-matrix.sh [OUT_DIR]
@@ -34,7 +35,6 @@ if [ "$MINIFY" = "true" ]; then
 fi
 if [ "$SKIP_LINT" = "1" ]; then
   GRADLE_FLAGS+=(-x lintVitalDirectRelease -x lintVitalAnalyzeDirectRelease -x lintVitalReportDirectRelease)
-  GRADLE_FLAGS+=(-x lintVitalFdroidRelease -x lintVitalAnalyzeFdroidRelease -x lintVitalReportFdroidRelease)
   GRADLE_FLAGS+=(-x lintVitalDirectBeta -x lintVitalAnalyzeDirectBeta -x lintVitalReportDirectBeta)
 fi
 if [ -n "${GRADLE_EXTRA_ARGS:-}" ]; then
@@ -58,9 +58,6 @@ cd "$ROOT"
 
 echo "=== Building directRelease (universal + ABI splits) ==="
 ./gradlew :app:assembleDirectRelease "${GRADLE_FLAGS[@]}"
-
-echo "=== Building fdroidRelease (reproducible FOSS universal) ==="
-./gradlew :app:assembleFdroidRelease -PenableAbiSplits=true "${GRADLE_FLAGS[@]}"
 
 if [ "$INCLUDE_BETA" = "1" ]; then
   echo "=== Building directBeta (side-by-side social.tpost.beta) ==="
@@ -107,7 +104,7 @@ copy_and_verify() {
     exit 1
   fi
   if [ "$forbid_install_perm" = "1" ] && echo "$perms" | grep -q 'android\.permission\.REQUEST_INSTALL_PACKAGES'; then
-    echo "ERROR: F-Droid APK $dst_name must NOT contain REQUEST_INSTALL_PACKAGES" >&2
+    echo "ERROR: $dst_name must NOT contain REQUEST_INSTALL_PACKAGES" >&2
     exit 1
   fi
 
@@ -123,15 +120,6 @@ for abi in arm64-v8a armeabi-v7a x86_64 x86; do
     "T-Post-${VERSION_NAME}-direct-${abi}${SUFFIX}-release.apk" \
     "social.tpost" \
     0
-done
-
-FDROID_DIR="$ROOT/app/build/outputs/apk/fdroid/release"
-for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-  copy_and_verify \
-    "$FDROID_DIR/app-fdroid-${abi}-release.apk" \
-    "T-Post-${VERSION_NAME}-fdroid-${abi}${SUFFIX}-release.apk" \
-    "social.tpost" \
-    1
 done
 
 if [ "$INCLUDE_BETA" = "1" ]; then

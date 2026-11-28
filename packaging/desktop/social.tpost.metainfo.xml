@@ -16,7 +16,12 @@
   <launchable type="desktop-id">social.tpost.desktop</launchable>
   <url type="homepage">https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post</url>
   <releases>
-    <release version="0.8.3" date="2026-11-21">
+    <release version="0.8.4" date="2026-11-21">
+    <description>
+      <p>Android-only release. Social Bridges: Mastodon / Fediverse removed, Substack added (published as NIP-23 long-form articles) and MySpace added. The F-Droid build flavour was scrapped, so a single `direct` APK is published per ABI.</p>
+    </description>
+  </release>
+  <release version="0.8.3" date="2026-11-21">
       <description>
         <p>Fixes the Linux packages that would not install: the .rpm required a package literally named java-21-openjdk, which does not exist on openSUSE Leap 15.5, Fedora 44 or minimal installs. The RPM dependency is now a rich dependency accepting OpenJDK 17, 21 or 25, the Alpine package depends on cmd:java, and both launchers check the JVM version and print the right install command instead of failing with a stack trace. Launchers also disable the Base64 intrinsic behind CVE-2026-114938 (Java2Shell) as a stopgap.</p>
       </description>

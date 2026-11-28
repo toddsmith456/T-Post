@@ -4,21 +4,18 @@ import java.net.URI
 
 /**
  * Normalizes user-entered handles and profile/channel URLs across all supported
- * [BridgePlatform]s (`FACEBOOK`, `BLUESKY`, `MASTODON`, `TELEGRAM`), and
- * auto-detects the platform when a user pastes a full URL or fediverse handle.
+ * [BridgePlatform]s (`FACEBOOK`, `BLUESKY`, `SUBSTACK`, `MYSPACE`, `TELEGRAM`),
+ * and auto-detects the platform when a user pastes a full URL.
+ *
+ * Mastodon / Fediverse detection was removed in 0.8.4 along with the platform
+ * itself; the `@user@host` and `https://host/@user` shapes stay recognised as
+ * *nothing* now, so such a paste falls back to the caller's default platform and
+ * fails loudly instead of silently creating a bridge that can never sync.
  *
  * Pure Kotlin (no android.* dependencies) so every platform normalization case
  * is JVM unit-tested.
  */
 object SocialBridgeUrlNormalizer {
-
-    data class MastodonHandle(
-        val instanceHost: String,
-        val username: String,
-    ) {
-        val canonicalUrl: String get() = "https://$instanceHost/@$username"
-        val displayHandle: String get() = "@$username@$instanceHost"
-    }
 
     /**
      * Auto-detects the most likely [BridgePlatform] from a pasted URL or
@@ -36,13 +33,10 @@ object SocialBridgeUrlNormalizer {
                 BridgePlatform.BLUESKY
             lower.contains("t.me/") || lower.contains("telegram.me/") || lower.contains("telegram.dog/") ->
                 BridgePlatform.TELEGRAM
-            // @user@instance.tld or user@instance.tld (Fediverse handle)
-            Regex("""^@?[a-zA-Z0-9_.-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$""").matches(trimmed) ->
-                BridgePlatform.MASTODON
-            // https://instance.tld/@user or https://instance.tld/users/user
-            Regex("""^https?://[a-zA-Z0-9.-]+/(@[a-zA-Z0-9_.-]+|users/[a-zA-Z0-9_.-]+)(/.*)?$""").matches(trimmed) &&
-                !lower.contains("facebook.com") && !lower.contains("bsky.app") && !lower.contains("t.me") ->
-                BridgePlatform.MASTODON
+            lower.contains("substack.com") ->
+                BridgePlatform.SUBSTACK
+            lower.contains("myspace.com/") ->
+                BridgePlatform.MYSPACE
             else -> null
         }
     }
@@ -54,7 +48,8 @@ object SocialBridgeUrlNormalizer {
     fun normalize(platform: BridgePlatform, rawInput: String): String? = when (platform) {
         BridgePlatform.FACEBOOK -> FacebookUrlNormalizer.normalize(rawInput)
         BridgePlatform.BLUESKY -> normalizeBluesky(rawInput)?.let { "https://bsky.app/profile/$it" }
-        BridgePlatform.MASTODON -> parseMastodonHandle(rawInput)?.canonicalUrl
+        BridgePlatform.SUBSTACK -> normalizeSubstackPublication(rawInput)
+        BridgePlatform.MYSPACE -> normalizeMySpaceProfile(rawInput)
         BridgePlatform.TELEGRAM -> normalizeTelegramChannel(rawInput)?.let { "https://t.me/s/$it" }
     }
 
@@ -62,7 +57,8 @@ object SocialBridgeUrlNormalizer {
     fun displayHandle(platform: BridgePlatform, canonicalUrl: String): String = when (platform) {
         BridgePlatform.FACEBOOK -> FacebookUrlNormalizer.displayHandle(canonicalUrl)
         BridgePlatform.BLUESKY -> extractBlueskyActor(canonicalUrl) ?: canonicalUrl
-        BridgePlatform.MASTODON -> parseMastodonHandle(canonicalUrl)?.displayHandle ?: canonicalUrl
+        BridgePlatform.SUBSTACK -> SubstackBridgeParser.publicationName(canonicalUrl)
+        BridgePlatform.MYSPACE -> canonicalUrl.trimEnd('/').substringAfterLast('/').ifBlank { canonicalUrl }
         BridgePlatform.TELEGRAM -> normalizeTelegramChannel(canonicalUrl) ?: canonicalUrl
     }
 
@@ -111,40 +107,76 @@ object SocialBridgeUrlNormalizer {
 
     fun extractBlueskyActor(canonicalUrl: String): String? = normalizeBluesky(canonicalUrl)
 
-    // ── Mastodon / Fediverse ─────────────────────────────────────────────────
+    // ── Substack ─────────────────────────────────────────────────────────────
 
     /**
-     * Parses `@user@instance.tld`, `user@instance.tld`, `https://instance.tld/@user`,
-     * or `https://instance.tld/users/user` into `(instanceHost, username)`.
+     * Normalizes a Substack publication into its canonical base URL, which is what
+     * the fetcher appends `/feed` and `/api/v1/archive` to.
+     *
+     * Accepted inputs:
+     *  - `newsletter` / `@newsletter` → `https://newsletter.substack.com`
+     *  - `newsletter.substack.com` → `https://newsletter.substack.com`
+     *  - `https://newsletter.substack.com/p/some-post` → publication root
+     *  - `https://substack.com/@someone` → `https://substack.com/@someone`
+     *  - a custom domain pasted with a scheme (`https://blog.example.com`) is kept
+     *    as-is: plenty of publications run on their own domain, and only the user
+     *    knows that it is Substack.
      */
-    fun parseMastodonHandle(rawInput: String): MastodonHandle? {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return null
+    fun normalizeSubstackPublication(rawInput: String): String? {
+        var s = rawInput.trim()
+        if (s.isEmpty()) return null
 
-        // Format 1: @user@host or user@host
-        val acctMatch = Regex("""^@?([a-zA-Z0-9_.-]+)@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})$""").matchEntire(trimmed)
-        if (acctMatch != null) {
-            val user = acctMatch.groupValues[1]
-            val host = acctMatch.groupValues[2].lowercase()
-            return MastodonHandle(instanceHost = host, username = user)
+        if (s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)) {
+            val uri = runCatching { URI(s) }.getOrNull() ?: return null
+            val host = uri.host?.lowercase()?.takeIf { it.contains('.') } ?: return null
+            val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotEmpty() }
+            return when {
+                // Substack's own profile pages: keep the @handle, it is the base for /feed.
+                host.endsWith("substack.com") && segments.firstOrNull()?.startsWith("@") == true ->
+                    "https://$host/${segments[0]}"
+                host.endsWith("substack.com") -> "https://$host"
+                // Custom domain: trust the user and treat the root as the publication.
+                else -> "https://$host"
+            }
         }
 
-        // Format 2: URL https://host/@user or https://host/users/user
-        val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
-        val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
-        val host = uri.host?.lowercase()?.takeIf { it.contains('.') } ?: return null
-        val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotEmpty() }
-        if (segments.isEmpty()) return null
-
-        val user = when {
-            segments[0].startsWith("@") && segments[0].length > 1 ->
-                segments[0].removePrefix("@")
-            segments.size >= 2 && segments[0].equals("users", ignoreCase = true) ->
-                segments[1]
-            else -> return null
+        s = s.removePrefix("@").trim().lowercase()
+        s = s.substringBefore('/')
+        if (s.isEmpty() || s.contains(' ')) return null
+        return when {
+            s.endsWith(".substack.com") -> "https://$s"
+            Regex("""^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]?$""").matches(s) -> "https://$s.substack.com"
+            else -> null
         }
-        if (!Regex("""^[a-zA-Z0-9_.-]+$""").matches(user)) return null
-        return MastodonHandle(instanceHost = host, username = user)
+    }
+
+    // ── MySpace ──────────────────────────────────────────────────────────────
+
+    /**
+     * Normalizes `tom`, `@tom`, `myspace.com/tom`, or `https://myspace.com/tom/...`
+     * into `https://myspace.com/tom`.
+     */
+    fun normalizeMySpaceProfile(rawInput: String): String? {
+        var s = rawInput.trim()
+        if (s.isEmpty()) return null
+
+        if (s.startsWith("http://", ignoreCase = true) ||
+            s.startsWith("https://", ignoreCase = true) ||
+            s.lowercase().startsWith("myspace.com/") ||
+            s.lowercase().startsWith("www.myspace.com/")
+        ) {
+            val withScheme = if (s.contains("://")) s else "https://$s"
+            val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
+            val host = uri.host?.lowercase() ?: return null
+            if (host != "myspace.com" && host != "www.myspace.com") return null
+            val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotEmpty() }
+            // /<user>, /<user>/stream, /<user>/photos/… → the profile root.
+            s = segments.firstOrNull() ?: return null
+        }
+
+        s = s.trimStart('@').trim().lowercase()
+        if (!Regex("""^[a-z0-9][a-z0-9_.-]{1,63}$""").matches(s)) return null
+        return "https://myspace.com/$s"
     }
 
     // ── Telegram Public Channels ─────────────────────────────────────────────

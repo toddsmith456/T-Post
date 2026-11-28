@@ -4,6 +4,100 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.4] — 2026-11-21
+
+Social Bridges release, Android-only. Mastodon / Fediverse is gone, Substack and
+MySpace arrive (Substack as NIP-23 long-form articles, not notes), the F-Droid
+build flavour is scrapped, and this release intentionally ships **Android APKs
+only** — no Linux packages.
+
+### Removed — Mastodon / Fediverse as a bridging option
+
+The `MASTODON` platform is gone: `MastodonBridgeParser` is deleted, along with its
+branches in `SocialBridgeFetcher` and `SocialBridgeUrlNormalizer`. Fediverse
+handles (`@user@instance.tld`, `https://instance.tld/@user`) are no longer
+auto-detected, so pasting one no longer creates a bridge that looks alive and never
+syncs.
+
+Rows created by older versions still carry `platform = 'MASTODON'`, and those are
+handled explicitly rather than being silently re-labelled as Facebook:
+
+- `BridgePlatform.RETIRED_IDS` / `isRetired()` / `fromIdOrNull()` /
+  `displayNameForId()`;
+- `syncBridge()` returns a specific error and stores it as the bridge's
+  `lastError` instead of scraping a Fediverse URL through the Facebook parser;
+- the alarm scheduler skips retired bridges, so nothing keeps waking the phone for
+  a bridge that can only fail;
+- the bridges list labels them "Mastodon (retired)" with a note to delete and
+  recreate, and the platform filter no longer counts them as Facebook;
+- the desktop engine refuses them the same way.
+
+### Added — Substack, published as NIP-23 long-form articles
+
+`SUBSTACK` bridges a publication (`newsletter.substack.com`, `substack.com/@handle`,
+or a custom domain pasted with its scheme) and publishes each essay as a
+**`kind 30023`** article instead of a `kind 1` note. A note would lose the title,
+flatten the headings, and in most clients truncate everything after a few
+paragraphs — for an essay that is not a mirror, it is a shredder.
+
+- `SubstackBridgeParser` reads the publication RSS (`/feed`, full `content:encoded`)
+  and falls back to the archive JSON API (`/api/v1/archive?sort=new&limit=20`) when
+  the feed is disabled or paywalled. Both failure messages are reported, because
+  the fixes differ.
+- `SubstackBridgeParser.htmlToMarkdown()` keeps headings, emphasis, lists, quotes,
+  code and links, rewrites truncated link text to the real URL, and strips scripts,
+  styles and Substack's subscribe/paywall widgets so a mirrored article reads like
+  the article.
+- `FacebookBridgeNoteBuilder.buildLongFormNote()` emits `kind 30023` with `d`,
+  `title`, `summary`, `published_at`, `t` hashtags and the usual NIP-92 `imeta`
+  media tags. The `d` tag is the source slug, so re-syncing an article replaces the
+  event instead of duplicating it.
+- Paywalled posts mirror only the public preview — never the paid full text.
+- Routing is decided from the payload as well as the platform, so a restored backup
+  or a future long-form source lands in the right builder without new branches.
+
+### Added — MySpace
+
+`MYSPACE` bridges a public profile (`myspace.com/tom`, `tom`, `@tom`) by reading the
+server-rendered page and its hydration JSON, with Open Graph as the identity
+fallback. MySpace serves most timelines only to signed-in sessions, so a profile
+that yields an identity but no posts is rejected with an explanation rather than
+being mirrored as an empty account forever.
+
+### Removed — the F-Droid build flavour
+
+The `fdroid` product flavour, its manifest overlay (`app/src/fdroid/`) and the
+F-Droid submission metadata (`metadata/social.tpost.yml`) are deleted, and the CI
+workflows, matrix script and release manifest no longer reference them. One
+`direct` flavour remains, so task names, output paths and the release manifest keep
+working unchanged. Zapstore publishes this same APK — it has no objection to
+`REQUEST_INSTALL_PACKAGES`, which was the only reason the second flavour existed.
+
+### Verified — the 720p ceiling on linked-video downloads
+
+Downloading a video from a pasted link is capped at **720p**, and that was already
+true of the shared command builder; this release re-verifies it end to end rather
+than adding a second, competing limit:
+
+- `LinkedVideoQuality.MAX_SUPPORTED_HEIGHT = 720`, and `BEST` *is* 720p;
+- the UI picker only offers heights ≤ 720 (`availableHeights`), and the "exact
+  stream" list filters taller streams out entirely;
+- `LinkedMediaCommandBuilder` clamps the `-f` selector and drops any explicit
+  format above the cap, so a stale saved preference or a crafted request cannot
+  widen it;
+- the desktop and Alpine paths go through the same builder, so they inherit it;
+- bridged-account video stays smaller still (`LinkedVideoQuality.BRIDGE` = 360p).
+
+Covered by `LinkedMediaDownloaderTest` (`buildVideoFormatSelector_neverExceedsTheCapEvenWithRemovedQuality`,
+`buildCliArgs_dropsExplicitStreamAbove720p`, `availableHeights_hidesStreamsAboveTheCap`).
+
+### Not in this release
+
+Zapstore publishing. `zsp` v2 changed how apps are published (NIP-C1 certificate
+claims, `zapstore.yaml`, the wizard) and that needs a decision about which Nostr
+identity publishes T-Post, so the research is written up separately:
+`docs/reviews/2026-11-21-zapstore-publishing.md`.
+
 ## [0.8.3] — 2026-11-21
 
 Packaging release. Fixes a report that `tpost-0.7.5-1.x86_64` could not be

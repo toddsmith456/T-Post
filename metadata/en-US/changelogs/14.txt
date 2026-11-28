@@ -1,0 +1,6 @@
+Social bridges, Android-only release
+- Removed Mastodon / Fediverse as a bridging option
+- Added Substack: essays are published as Nostr long-form articles (kind 30023), not notes
+- Added MySpace with a clear error when a profile exposes no public posts
+- F-Droid build flavour scrapped; a single signed APK per ABI is published
+- Video links keep downloading at 720p maximum (unchanged, re-verified)

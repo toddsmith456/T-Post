@@ -303,8 +303,10 @@ fun FacebookBridgeScreen(
         }
 
         // ── Platform filter bar (shown when bridges span multiple platforms) ─
+        // Retired platforms (Mastodon) are shown as their own bucket so an old bridge
+        // is never counted as, or filtered into, Facebook.
         val activePlatforms = remember(state.bridges) {
-            state.bridges.map { BridgePlatform.fromId(it.platform) }.distinct()
+            state.bridges.mapNotNull { BridgePlatform.fromIdOrNull(it.platform) }.distinct()
         }
         if (activePlatforms.size > 1) {
             Row(
@@ -320,7 +322,7 @@ fun FacebookBridgeScreen(
                     onClick = { selectedPlatformFilter = null },
                 )
                 activePlatforms.forEach { p ->
-                    val count = state.bridges.count { BridgePlatform.fromId(it.platform) == p }
+                    val count = state.bridges.count { BridgePlatform.fromIdOrNull(it.platform) == p }
                     ChoiceChip(
                         label = "${p.shortTag} ($count)",
                         selected = selectedPlatformFilter == p,
@@ -335,7 +337,7 @@ fun FacebookBridgeScreen(
         val visibleBridges = remember(state.bridges, selectedPlatformFilter) {
             val filter = selectedPlatformFilter
             if (filter == null) state.bridges
-            else state.bridges.filter { BridgePlatform.fromId(it.platform) == filter }
+            else state.bridges.filter { BridgePlatform.fromIdOrNull(it.platform) == filter }
         }
         if (state.bridges.isEmpty()) {
             EmptyBridgesState(
@@ -506,10 +508,11 @@ private fun EmptyBridgesState(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Mirror public accounts from Facebook, Bluesky, Mastodon / Fediverse, or Telegram channels onto Nostr. T-Post will:\n" +
+            text = "Mirror public accounts from Facebook, Bluesky, Substack, MySpace, or Telegram channels onto Nostr. T-Post will:\n" +
                 "• create a dedicated Nostr account matching name, bio & photo\n" +
                 "• wake up on your schedule via Android alarm\n" +
                 "• re-host photos to Blossom & bridge pinned author comments / self-replies\n" +
+                "• publish Substack essays as Nostr long-form articles (kind 30023), everything else as notes\n" +
                 "• export/import encrypted backups to move bridges between phones",
             style = BonyType.meta.copy(color = BonyColors.TextMute),
         )
@@ -567,9 +570,19 @@ private fun BridgeCard(
     val shortNpub = remember(npub) {
         if (npub.length > 20) "${npub.take(12)}…${npub.takeLast(6)}" else npub
     }
-    val platform = remember(bridge.platform) { BridgePlatform.fromId(bridge.platform) }
+    // `fromId` would fall back to Facebook for a retired platform; keep the real
+    // name so an old Mastodon bridge is never presented as something it is not.
+    val platform = remember(bridge.platform) { BridgePlatform.fromIdOrNull(bridge.platform) }
+    val platformLabel = remember(bridge.platform) { BridgePlatform.displayNameForId(bridge.platform) }
+    val isRetiredPlatform = remember(bridge.platform) { BridgePlatform.isRetired(bridge.platform) }
     val handle = remember(platform, bridge.fbUrl) {
-        SocialBridgeUrlNormalizer.displayHandle(platform, bridge.fbUrl)
+        platform?.let { SocialBridgeUrlNormalizer.displayHandle(it, bridge.fbUrl) } ?: bridge.fbUrl
+    }
+    val shortTag = remember(platform, bridge.platform) {
+        platform?.shortTag ?: "RETIRED"
+    }
+    val handleLine = remember(platform, handle) {
+        platform?.let { "${it.handlePrefix}$handle" } ?: handle
     }
 
     Column(
@@ -613,7 +626,7 @@ private fun BridgeCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = platform.shortTag,
+                        text = shortTag,
                         style = BonyType.caption.copy(color = BonyColors.Accent),
                         modifier = Modifier
                             .appBorder(1.dp, BonyColors.Accent)
@@ -629,11 +642,23 @@ private fun BridgeCard(
                     )
                 }
                 Text(
-                    text = "${platform.handlePrefix}$handle",
+                    text = handleLine,
                     style = BonyType.caption.copy(color = BonyColors.TextMute),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (isRetiredPlatform) {
+                    // The platform this bridge was created for no longer exists in this
+                    // build, so syncing can only fail — say so instead of leaving a
+                    // switch that silently does nothing.
+                    Text(
+                        text = "$platformLabel support was removed — delete this bridge and " +
+                            "create a new one for a supported platform",
+                        style = BonyType.caption.copy(color = BonyColors.Warn),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Switch(
                 checked = bridge.enabled,

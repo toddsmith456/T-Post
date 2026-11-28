@@ -621,7 +621,7 @@ private fun ToolsTab(
 
             SectionTitle("ADD SOCIAL BRIDGE (FACEBOOK · BLUESKY · MASTODON · TELEGRAM)")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, modifier = Modifier.weight(2f), singleLine = true, placeholder = { Text("https://bsky.app/profile/handle · https://t.me/channel · @user@mastodon.social", fontSize = 12.sp) })
+                OutlinedTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, modifier = Modifier.weight(2f), singleLine = true, placeholder = { Text("https://bsky.app/profile/handle · https://t.me/channel · newsletter.substack.com · myspace.com/tom", fontSize = 12.sp) })
                 OutlinedTextField(value = pollMin, onValueChange = { pollMin = it }, modifier = Modifier.width(96.dp), singleLine = true, label = { Text("Min") })
                 Button(onClick = { onAddBridge(bridgeUrl, includeSource, pollMin.toIntOrNull() ?: 60); bridgeUrl = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Add", fontFamily = FontFamily.Monospace) }
             }

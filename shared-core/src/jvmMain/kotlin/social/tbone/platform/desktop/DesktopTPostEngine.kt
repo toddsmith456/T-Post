@@ -448,7 +448,7 @@ class DesktopTPostEngine(
         pollIntervalMinutes: Int = 60,
     ): DesktopBridgeRecord {
         val platform = platformOverride ?: SocialBridgeUrlNormalizer.detectPlatform(rawUrl)
-            ?: throw IllegalArgumentException("Unsupported bridge URL. Supported: Facebook, Bluesky, Mastodon, Telegram.")
+            ?: throw IllegalArgumentException("Unsupported bridge URL. Supported: Facebook, Bluesky, Substack, MySpace, Telegram.")
         val canonical = SocialBridgeUrlNormalizer.normalize(platform, rawUrl)
             ?: throw IllegalArgumentException("Could not normalize ${platform.displayName} URL: $rawUrl")
         val handle = SocialBridgeUrlNormalizer.displayHandle(platform, canonical)
@@ -493,6 +493,23 @@ class DesktopTPostEngine(
         val bridge = state.bridges.firstOrNull { it.id == bridgeId }
             ?: throw IllegalArgumentException("Bridge not found: $bridgeId")
         val nowSec = System.currentTimeMillis() / 1000L
+
+        // A bridge restored from an older vault can name a platform this build no
+        // longer supports (Mastodon). Report it rather than fetching with the
+        // Facebook fallback that `fromId` would hand back.
+        if (BridgePlatform.isRetired(bridge.platformId)) {
+            val message =
+                "${BridgePlatform.displayNameForId(bridge.platformId)} support was removed. " +
+                    "Delete this bridge and add a supported platform."
+            store.update { s ->
+                s.copy(
+                    bridges = s.bridges.map {
+                        if (it.id == bridgeId) it.copy(lastSyncSec = nowSec, lastStatus = "Error: $message") else it
+                    },
+                )
+            }
+            return BridgeSyncSummary(bridgeId, bridge.platform, 0, 0, 0, error = message)
+        }
 
         relayPublisher.buildClient(
             state.security.torRequired,
@@ -543,13 +560,25 @@ class DesktopTPostEngine(
                 }
             }
 
-            val unsigned = FacebookBridgeNoteBuilder.buildNote(
-                pubkey = bridge.nostrPubkeyHex,
-                post = post,
-                uploadedMedia = uploadedMedia,
-                includeSourceLink = bridge.includeSourceLink,
-                nowSec = nowSec,
-            )
+            // Substack essays go out as NIP-23 articles, everything else as kind-1
+            // notes — the same routing the Android bridge manager uses.
+            val unsigned = if (post.isLongForm || bridge.platform.isLongForm) {
+                FacebookBridgeNoteBuilder.buildLongFormNote(
+                    pubkey = bridge.nostrPubkeyHex,
+                    post = post,
+                    uploadedMedia = uploadedMedia,
+                    includeSourceLink = bridge.includeSourceLink,
+                    nowSec = nowSec,
+                )
+            } else {
+                FacebookBridgeNoteBuilder.buildNote(
+                    pubkey = bridge.nostrPubkeyHex,
+                    post = post,
+                    uploadedMedia = uploadedMedia,
+                    includeSourceLink = bridge.includeSourceLink,
+                    nowSec = nowSec,
+                )
+            }
             if (unsigned.content.isBlank()) continue
 
             val signed = signer.signEvent(unsigned).getOrThrow()

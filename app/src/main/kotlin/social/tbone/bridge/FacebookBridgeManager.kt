@@ -330,6 +330,16 @@ class FacebookBridgeManager @Inject constructor(
                 ?: return@withLock BridgeSyncResult(bridgeId = bridgeId, error = "Bridge no longer exists")
 
             var updated = bridge
+            // A bridge created by an older version can name a platform this build no
+            // longer offers. Report it instead of falling back to Facebook, which would
+            // quietly scrape a Fediverse URL through the wrong parser.
+            if (BridgePlatform.isRetired(bridge.platform)) {
+                val message =
+                    "The ${BridgePlatform.displayNameForId(bridge.platform)} platform was removed. " +
+                        "Delete this bridge and create a new one for a supported platform."
+                dao.update(bridge.copy(lastError = message))
+                return@withLock BridgeSyncResult(bridgeId = bridgeId, error = message)
+            }
             try {
                 val platform = BridgePlatform.fromId(bridge.platform)
                 val signer = signerFactory.forPubkey(bridge.nostrPubkey)
@@ -893,9 +903,13 @@ class FacebookBridgeManager @Inject constructor(
         syncLocks.remove(bridgeId)
     }
 
-    /** Re-schedules all enabled bridges (called on boot, update, permission change, cold start). */
+    /**
+     * Re-schedules all enabled bridges (called on boot, update, permission change,
+     * cold start). Bridges on a retired platform are skipped — re-arming their alarm
+     * would only produce a sync error on every wakeup.
+     */
     suspend fun rescheduleAllEnabledBridges() = withContext(Dispatchers.IO) {
-        val bridges = dao.getAll()
+        val bridges = dao.getAll().filterNot { BridgePlatform.isRetired(it.platform) }
         val scheduled = alarmScheduler.rescheduleAll(bridges)
         for (bridge in bridges) {
             val newNext = scheduled[bridge.id]
@@ -966,12 +980,25 @@ class FacebookBridgeManager @Inject constructor(
             }
         }
 
-        val unsigned = FacebookBridgeNoteBuilder.buildNote(
-            pubkey = signer.pubkey,
-            post = post,
-            uploadedMedia = uploadedMedia,
-            includeSourceLink = bridge.includeSourceLink,
-        )
+        // Long-form sources (Substack) publish NIP-23 `kind 30023` articles; every
+        // other platform keeps publishing `kind 1` notes. The decision is made from
+        // the *payload* as well as the platform, so an imported backup or a future
+        // long-form source routes correctly without another branch here.
+        val unsigned = if (post.isLongForm || BridgePlatform.fromId(bridge.platform).isLongForm) {
+            FacebookBridgeNoteBuilder.buildLongFormNote(
+                pubkey = signer.pubkey,
+                post = post,
+                uploadedMedia = uploadedMedia,
+                includeSourceLink = bridge.includeSourceLink,
+            )
+        } else {
+            FacebookBridgeNoteBuilder.buildNote(
+                pubkey = signer.pubkey,
+                post = post,
+                uploadedMedia = uploadedMedia,
+                includeSourceLink = bridge.includeSourceLink,
+            )
+        }
         if (unsigned.content.isBlank()) {
             error("Post had no publishable content after media upload")
         }

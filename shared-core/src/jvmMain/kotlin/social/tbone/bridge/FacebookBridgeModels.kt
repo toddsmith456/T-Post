@@ -1,7 +1,18 @@
 package social.tbone.bridge
 
+import social.tbone.nostr.EventKind
+
 /**
  * Supported source platforms for T-Post's unified Social Bridges engine.
+ *
+ * [postKind] is the Nostr kind used for mirrored posts. Everything bridged is a
+ * `kind 1` note except Substack, whose essays are published as **NIP-23 long-form
+ * articles** (`kind 30023`) so titles, headings and multi-thousand-word bodies
+ * survive the trip. See [FacebookBridgeNoteBuilder.buildLongFormNote].
+ *
+ * Mastodon / Fediverse (`MASTODON`) was removed as an option in 0.8.4 — see
+ * [RETIRED_IDS], which exists so that bridges created by older versions keep
+ * parsing instead of silently being re-interpreted as Facebook.
  */
 enum class BridgePlatform(
     val id: String,
@@ -12,6 +23,7 @@ enum class BridgePlatform(
     val inputPlaceholder: String,
     val pinnedCommentLabel: String,
     val sourceLinkLabel: String,
+    val postKind: Int = EventKind.TEXT_NOTE,
 ) {
     FACEBOOK(
         id = "FACEBOOK",
@@ -33,15 +45,27 @@ enum class BridgePlatform(
         pinnedCommentLabel = "Bridge author self-replies (e.g. follow-up links)",
         sourceLinkLabel = "Append Bluesky post link to bridged notes",
     ),
-    MASTODON(
-        id = "MASTODON",
-        displayName = "Mastodon",
-        shortTag = "FEDI",
-        handlePrefix = "fedi/",
-        inputLabel = "Mastodon / Fediverse handle or URL",
-        inputPlaceholder = "e.g. @Gargron@mastodon.social",
-        pinnedCommentLabel = "Bridge author self-replies (e.g. thread links)",
-        sourceLinkLabel = "Append Fediverse post link to bridged notes",
+    SUBSTACK(
+        id = "SUBSTACK",
+        displayName = "Substack",
+        shortTag = "SUBSTACK",
+        handlePrefix = "substack/",
+        inputLabel = "Substack publication URL or subdomain",
+        inputPlaceholder = "e.g. newsletter.substack.com",
+        pinnedCommentLabel = "Not used — Substack posts carry no pinned comments",
+        sourceLinkLabel = "Append Substack article link to bridged articles",
+        // Long-form essays become NIP-23 articles, never kind-1 notes.
+        postKind = EventKind.LONG_FORM_ARTICLE,
+    ),
+    MYSPACE(
+        id = "MYSPACE",
+        displayName = "MySpace",
+        shortTag = "MYSPACE",
+        handlePrefix = "myspace/",
+        inputLabel = "MySpace profile URL or username",
+        inputPlaceholder = "e.g. myspace.com/tom or tom",
+        pinnedCommentLabel = "Not used — MySpace exposes no pinned comments publicly",
+        sourceLinkLabel = "Append MySpace post link to bridged notes",
     ),
     TELEGRAM(
         id = "TELEGRAM",
@@ -54,9 +78,36 @@ enum class BridgePlatform(
         sourceLinkLabel = "Append Telegram post link to bridged notes",
     );
 
+    /** True for platforms that still mirror as long-form NIP-23 articles. */
+    val isLongForm: Boolean get() = postKind == EventKind.LONG_FORM_ARTICLE
+
     companion object {
-        fun fromId(raw: String?): BridgePlatform =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: FACEBOOK
+        /**
+         * Platforms that were once offered and no longer are. Rows persisted by
+         * older versions still carry these ids, so they must keep resolving to a
+         * *recognisable* value — silently falling back to [FACEBOOK] would make
+         * the sync try to scrape a Fediverse URL through the Facebook fetcher.
+         */
+        val RETIRED_IDS: Set<String> = setOf("MASTODON")
+
+        /** Exact lookup; `null` for retired or unknown ids. */
+        fun fromIdOrNull(raw: String?): BridgePlatform? =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
+
+        fun fromId(raw: String?): BridgePlatform = fromIdOrNull(raw) ?: FACEBOOK
+
+        /** True when [raw] names a platform this build no longer supports. */
+        fun isRetired(raw: String?): Boolean =
+            RETIRED_IDS.any { it.equals(raw?.trim(), ignoreCase = true) }
+
+        /**
+         * Label for a stored platform id, including retired ones, so the bridges
+         * list never mislabels an old Mastodon bridge as "Facebook".
+         */
+        fun displayNameForId(raw: String?): String = when {
+            isRetired(raw) -> "Mastodon (retired)"
+            else -> fromIdOrNull(raw)?.displayName ?: raw?.takeIf { it.isNotBlank() } ?: "Unknown"
+        }
     }
 }
 
@@ -176,6 +227,18 @@ data class FacebookPostData(
     val videos: List<BridgeVideoAttachment> = emptyList(),
     /** Pinned/top comment authored by the same Facebook account, when detected. */
     val pinnedComment: FacebookPinnedCommentData? = null,
+    /**
+     * Title of a long-form (NIP-23) article. Only long-form sources set this.
+     */
+    val longFormTitle: String? = null,
+    /**
+     * Article body, already converted to the Markdown that `kind 30023` consumers
+     * render. When this is set the post is published as an article, never as a
+     * `kind 1` note, even if [text] is also present (it is then the standfirst).
+     */
+    val longFormBody: String? = null,
+    /** Standfirst / subtitle, emitted as the NIP-23 `summary` tag. */
+    val longFormSummary: String? = null,
 ) {
     /** True if the post carries any text, shared text, link, image or video worth publishing. */
     val hasPublishableContent: Boolean
@@ -183,7 +246,11 @@ data class FacebookPostData(
             !sharedText.isNullOrBlank() ||
             !linkTitle.isNullOrBlank() ||
             imageUrls.isNotEmpty() ||
-            videos.any { it.isUsable }
+            videos.any { it.isUsable } ||
+            !longFormBody.isNullOrBlank()
+
+    /** True when this post should be published as a NIP-23 long-form article. */
+    val isLongForm: Boolean get() = !longFormBody.isNullOrBlank() || !longFormTitle.isNullOrBlank()
 }
 
 /**

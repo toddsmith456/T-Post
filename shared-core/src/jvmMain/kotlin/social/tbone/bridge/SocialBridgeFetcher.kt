@@ -21,9 +21,12 @@ import javax.inject.Singleton
  * Unified Tor/Orbot-aware fetcher for all supported [BridgePlatform]s:
  *  - [BridgePlatform.FACEBOOK]: delegates to [FacebookProfileFetcher]
  *  - [BridgePlatform.BLUESKY]: official unauthenticated ATProto AppView (`public.api.bsky.app`)
- *  - [BridgePlatform.MASTODON]: public Mastodon API (`/api/v1/accounts/lookup` + `/statuses`)
- *    with automatic `.rss` XML fallback for non-Mastodon Fediverse servers
+ *  - [BridgePlatform.SUBSTACK]: publication RSS (`/feed`) with the archive JSON API
+ *    (`/api/v1/archive`) as fallback; posts are parsed as NIP-23 long-form articles
+ *  - [BridgePlatform.MYSPACE]: public profile HTML + hydration payload
  *  - [BridgePlatform.TELEGRAM]: static HTML preview (`https://t.me/s/<channel>`)
+ *
+ * Mastodon / Fediverse was removed in 0.8.4; see [BridgePlatform.RETIRED_IDS].
  */
 @Singleton
 class SocialBridgeFetcher @Inject constructor(
@@ -50,7 +53,8 @@ class SocialBridgeFetcher @Inject constructor(
             includeDesktopForComments = includeDesktopForComments,
         )
         BridgePlatform.BLUESKY -> fetchBluesky(canonicalUrl)
-        BridgePlatform.MASTODON -> fetchMastodon(canonicalUrl)
+        BridgePlatform.SUBSTACK -> fetchSubstack(canonicalUrl)
+        BridgePlatform.MYSPACE -> fetchMySpace(canonicalUrl)
         BridgePlatform.TELEGRAM -> fetchTelegram(canonicalUrl)
     }
 
@@ -67,8 +71,12 @@ class SocialBridgeFetcher @Inject constructor(
             pageName = pageName,
             canonicalUrl = canonicalUrl,
         )
-        // Bluesky and Mastodon self-replies are already fetched inline with the timeline feed.
-        BridgePlatform.BLUESKY, BridgePlatform.MASTODON, BridgePlatform.TELEGRAM -> null
+        // No other platform exposes an author-pinned comment we can resolve separately.
+        BridgePlatform.BLUESKY,
+        BridgePlatform.SUBSTACK,
+        BridgePlatform.MYSPACE,
+        BridgePlatform.TELEGRAM,
+        -> null
     }
 
     suspend fun downloadImageToFile(
@@ -97,42 +105,92 @@ class SocialBridgeFetcher @Inject constructor(
         BlueskyBridgeParser.parse(profileJson, feedJson, canonicalUrl)
     }
 
-    // ── Mastodon / Fediverse ─────────────────────────────────────────────────
+    // ── Substack ─────────────────────────────────────────────────────────────
 
-    private suspend fun fetchMastodon(canonicalUrl: String): FacebookProfileData = withContext(Dispatchers.IO) {
-        val handle = SocialBridgeUrlNormalizer.parseMastodonHandle(canonicalUrl)
-            ?: throw IOException("Invalid Mastodon / Fediverse handle or URL.")
-        val encodedAcct = URLEncoder.encode(handle.username, "UTF-8")
-        val base = "https://${handle.instanceHost}"
-
-        val apiResult = runCatching {
-            val accountJson = getString(
-                url = "$base/api/v1/accounts/lookup?acct=$encodedAcct",
-                accept = "application/json",
-                errorLabel = "Mastodon account lookup",
+    /**
+     * Fetches a Substack publication.
+     *
+     * RSS first because it carries the complete `content:encoded` body; the archive
+     * JSON API only as a fallback, since some publications disable the feed and a
+     * few serve it behind a paywall gate. When both are unreachable the error says
+     * which two things were tried, because the fix differs (wrong subdomain vs.
+     * custom domain vs. feed disabled).
+     */
+    private suspend fun fetchSubstack(canonicalUrl: String): FacebookProfileData = withContext(Dispatchers.IO) {
+        val base = canonicalUrl.trimEnd('/')
+        val feedFailure: Throwable?
+        val feedResult = runCatching {
+            val xml = getString(
+                url = "$base/feed",
+                accept = "application/rss+xml, application/xml, text/xml, */*",
+                errorLabel = "Substack feed",
             )
-            val accountId = (lenientJson.parseToJsonElement(accountJson).jsonObject["id"] as? JsonPrimitive)
-                ?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: throw IOException("Mastodon account lookup returned no ID")
-            val statusesJson = getString(
-                url = "$base/api/v1/accounts/$accountId/statuses?exclude_reblogs=true&limit=25",
+            SubstackBridgeParser.parseFeed(xml, base)
+                ?: throw IOException("Substack feed contained no readable posts")
+        }
+        feedFailure = feedResult.exceptionOrNull()
+        feedResult.getOrNull()?.let { return@withContext it }
+
+        TLog.w(feedFailure, "social-bridge: Substack feed failed for %s, trying archive API", base)
+
+        runCatching {
+            val archiveJson = getString(
+                url = "$base/api/v1/archive?sort=new&limit=20",
                 accept = "application/json",
-                errorLabel = "Mastodon statuses",
+                errorLabel = "Substack archive",
             )
-            MastodonBridgeParser.parseApiResponses(accountJson, statusesJson, handle)
-        }.onFailure {
-            TLog.w(it, "social-bridge: Mastodon API failed for %s, trying RSS fallback", canonicalUrl)
-        }.getOrNull()
+            SubstackBridgeParser.parseArchive(archiveJson, base)
+                ?: throw IOException("Substack archive returned no readable posts")
+        }.getOrElse { archiveFailure ->
+            throw IOException(
+                "Could not read $base as a Substack publication (feed: " +
+                    "${feedFailure?.message ?: "unavailable"}; archive: ${archiveFailure.message}). " +
+                    "Check the subdomain, or paste the publication's own domain if it is custom.",
+                archiveFailure,
+            )
+        }
+    }
 
-        if (apiResult != null) return@withContext apiResult
+    // ── MySpace ──────────────────────────────────────────────────────────────
 
-        val rssXml = getString(
-            url = "${handle.canonicalUrl}.rss",
-            accept = "application/rss+xml, application/xml, text/xml, */*",
-            errorLabel = "Fediverse RSS feed",
-        )
-        MastodonBridgeParser.parseRssFallback(rssXml, handle)
-            ?: throw IOException("Could not read public posts from ${handle.displayHandle}.")
+    /**
+     * Fetches a public MySpace profile.
+     *
+     * MySpace serves most timelines only to signed-in sessions, so a profile page
+     * that parses to an identity but no posts is reported as such — creating a
+     * bridge that would mirror nothing forever is the failure mode worth avoiding.
+     */
+    private suspend fun fetchMySpace(canonicalUrl: String): FacebookProfileData = withContext(Dispatchers.IO) {
+        val base = canonicalUrl.trimEnd('/')
+        val html = runCatching {
+            getString(
+                url = base,
+                accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                errorLabel = "MySpace profile",
+            )
+        }.recoverCatching { primary ->
+            TLog.w(primary, "social-bridge: MySpace profile page failed for %s, trying /stream", base)
+            getString(
+                url = "$base/stream",
+                accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                errorLabel = "MySpace stream",
+            )
+        }.getOrElse { failure ->
+            throw IOException(
+                "Could not reach ${base.substringAfter("://")} on MySpace (${failure.message}).",
+                failure,
+            )
+        }
+
+        val profile = MySpaceBridgeParser.parseProfile(html, base)
+            ?: throw IOException("MySpace returned an unreadable page for $base.")
+        if (!MySpaceBridgeParser.hasReadableTimeline(profile)) {
+            throw IOException(
+                "MySpace exposed no public posts for @${profile.pageId ?: base}. " +
+                    "Most profiles are visible to signed-in users only, so there is nothing to mirror.",
+            )
+        }
+        profile
     }
 
     // ── Telegram Public Channels ─────────────────────────────────────────────

@@ -19,6 +19,7 @@ object EventKind {
     const val POLL_RESPONSE = 1018   // NIP-88: poll vote
     const val POLL = 1068            // NIP-88: poll
     const val FILE_METADATA = 1063   // NIP-94: file metadata
+    const val LONG_FORM_ARTICLE = 30023 // NIP-23: long-form content (addressable)
     const val SOFTWARE_RELEASE = 30063 // NIP-82: software release
     const val SOFTWARE_APPLICATION = 32267 // NIP-82: software application
     const val SOFTWARE_ASSET = 3063 // NIP-82: software asset

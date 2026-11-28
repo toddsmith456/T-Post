@@ -20,11 +20,18 @@
 # renders with no source at all, which is what went wrong the first time.
 repository: https://github.com/toddsmith456/T-Post
 
-# Zapstore asks for one complete arm64-v8a APK per release. This path is stable
-# across versions (the version lives in the APK, not the filename). When publishing
-# from an already-published APK instead of a local build, override it:
-#   zsp publish -q -s ./T-Post-<version>-direct-arm64-v8a-release.apk
-release_source: ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
+# Where the APK comes from: the newest GitHub release of `repository` above.
+# `release_source` is deliberately absent so zsp looks there, and so the Zapstore
+# indexer can follow the same public source and publish new releases without anyone
+# running zsp (see docs/RELEASE.md). Attach ONE APK per release — the arm64-v8a one,
+# named ...-direct-arm64-v8a-release.apk. Zapstore needs a single complete
+# arm64-v8a APK; if a release ever carries several, narrow the choice with:
+#   match: arm64-v8a
+#
+# Publishing a local build instead (a checkout, not a release):
+#   zsp publish -q -s ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
+#
+# release_source: ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
 
 name: T-Post
 summary: Privacy-first Nostr media and publishing toolbox

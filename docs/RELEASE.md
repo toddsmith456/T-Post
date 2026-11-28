@@ -21,7 +21,47 @@ Use the helper for every release — it increments both values together:
 ./scripts/make-release.sh 0.2.0
 ```
 
-## Publishing to Zapstore (zapstore.dev)
+## Publishing to Zapstore from GitHub (the short path)
+
+Once the app has a claim, **attaching the APK to a GitHub release is the whole
+publish step** — you do not have to run anything.
+
+Zapstore's default catalog runs an indexer that follows public release sources,
+GitHub among them ([zapstore.dev/help/security](https://zapstore.dev/help/security)).
+So the flow is:
+
+1. Publish a GitHub release on <https://github.com/toddsmith456/T-Post> with **one**
+   asset: `T-Post-<version>-direct-arm64-v8a-release.apk` (the 64-bit ARM build —
+   that is the only architecture the catalog accepts today).
+2. That is it. The indexer reads the release, fetches the APK, and publishes the
+   version under T-Post's listing, shown as developed by the profile that holds the
+   claim. A few minutes to an hour later it appears in the app and on the site.
+
+`zapstore.yaml` is written for exactly this: `repository` names the GitHub repo and
+there is **no** `release_source`, so both zsp and the indexer read the newest release.
+
+### Two things the indexer will not do
+
+- **It cannot create the claim.** The claim (NIP-C1) binds the APK's signing
+  certificate to the T-Post pubkey, and only a signature from the keystore can make
+  it. One-time, see below.
+- **It cannot renew the claim.** Claims last about two years. The wizard renews one
+  when run within 30 days of expiry, and that also needs the keystore.
+
+### If you would rather the release push itself
+
+`.github/workflows/zapstore.yml` runs `zsp publish` when a GitHub release is
+published. It needs a **delegate**: run `zsp` once and paste a throwaway key's npub
+when it asks *"CI public key (npub)"*. The claim then names that key as a delegate,
+which can publish releases but cannot take over the app. Store the delegate's
+`nsec1…` (or a `bunker://` URL for it) as the repository secret
+`ZAPSTORE_SIGN_WITH`. Zaps and trust stay with your own pubkey either way.
+
+The delegate route is worth it only if you want the publish to happen even when the
+indexer has not noticed a release; for most releases it is redundant.
+
+## Publishing to Zapstore by hand (zapstore.dev)
+
 
 **The T-Post profile signs the listing** — `npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8`,
 the repository owner. Not a build host, not CI with a borrowed key: the NIP-C1 claim

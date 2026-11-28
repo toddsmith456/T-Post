@@ -15,6 +15,20 @@ what `zapstore.yaml` names as the source.
 Current status: nothing is on Zapstore (`zsp check` → `listed: false`, page 404).
 This procedure is what puts it there, under the T-Post profile.
 
+## First: the short version
+
+From now on, **a GitHub release is the publish step**. Attach one APK
+(`…-direct-arm64-v8a-release.apk`) to a release on
+<https://github.com/toddsmith456/T-Post> and the Zapstore indexer publishes it under
+T-Post's listing. No zsp, no CI, no keystore — once the claim exists.
+
+The claim is the only thing that needs this document, and it happens **once** (plus a
+renewal in about two years). If <https://zapstore.dev/apps/social.tpost> is already
+listed but unclaimed, you can even do it on the website: **Claim this app** → sign in
+with your Nostr key → it prints two commands that sign with your keystore locally, and
+you paste back `signature:` and `cert:`. Your key and password never leave your
+machine. Otherwise use the wizard below.
+
 ---
 
 ## Step 1 — download 4 files from this workspace
@@ -174,15 +188,23 @@ Also worth 5 seconds:
 git diff zapstore.yaml     # should show only the release_source line you edited
 ```
 
-## Step 9 — every release after this (no keystore)
+## Step 9 — every release after this
+
+Preferred, and nothing to run: attach the arm64-v8a APK to a GitHub release. The
+Zapstore indexer follows <https://github.com/toddsmith456/T-Post> and publishes it
+under your listing.
+
+If you want the release pushed the moment it is published, `.github/workflows/zapstore.yml`
+does it with a delegate key — see `docs/RELEASE.md`.
+
+Publishing by hand from a checkout also still works and needs no keystore:
 
 ```bash
 SIGN_WITH='bunker://…' ./scripts/publish-zapstore.sh
 ```
 
-If `.env` already holds `SIGN_WITH`, plain `./scripts/publish-zapstore.sh` works. The
-script refuses to publish when the claim is missing, when the claim belongs to a key
-other than the T-Post profile, or when the versionCode doesn't beat the live one.
+The script refuses to publish when the claim is missing, when the claim belongs to a
+key other than the T-Post profile, or when the versionCode doesn't beat the live one.
 
 ## Step 10 — diarise the renewal
 

@@ -8,6 +8,10 @@ Every command below is literal. If a prompt isn't listed, it means you won't see
 **Why it can't be me:** the claim is a signature made by the APK's signing key *and*
 by your Nostr key. I hold neither, and I shouldn't.
 
+The code now lives in two places that agree: the Nostr repository (`nostr` remote) and
+its GitHub mirror <https://github.com/toddsmith456/T-Post> (`github` remote), which is
+what `zapstore.yaml` names as the source.
+
 Current status: nothing is on Zapstore (`zsp check` → `listed: false`, page 404).
 This procedure is what puts it there, under the T-Post profile.
 
@@ -44,8 +48,8 @@ curl -L https://github.com/zapstore/zsp/releases/download/v2.1.0/zsp-2.1.0-linux
 zsp --version      # want: 2.x
 ```
 
-Optionally `brew install ngit` too — only so the repository check in step 6 doesn't
-warn. Not required.
+Nothing else is required: `zsp` checks the repository over plain HTTPS against GitHub,
+so `ngit`/`git-remote-nostr` is not needed for this flow.
 
 ## Step 3 — prove the keystore matches the APK (15 seconds, do this first)
 
@@ -86,8 +90,9 @@ You need a copy of `nostr/main` at commit `fb112f3` or later, because `zapstore.
 lives in it and `zsp` reads it from the current directory.
 
 ```bash
+git clone https://github.com/toddsmith456/T-Post   # or use your existing clone
 cd T-Post
-git log --oneline -1      # want fb112f3 or newer
+git log --oneline -1      # want f3ba466 or newer
 mkdir -p ~/zapstore-keys && mv ~/Downloads/tpost-release.jks ~/zapstore-keys/
 mv ~/Downloads/T-Post-0.8.4-direct-arm64-v8a-release.apk .
 ```
@@ -114,7 +119,7 @@ What you see, and exactly what to do:
 | # | Prompt | Your action |
 |---|---|---|
 | 1 | **Where is your APK?** | press **Enter** (the default is the path from step 5). If it shows a `app/build/outputs/...` path, paste the real APK path instead. |
-| 2 | *"Checking the repository naddr1qq…"* then possibly a warning panel and **Keep this repository?** | **Yes.** The warning just means `git-remote-nostr` isn't installed on this machine; the source is still recorded in the listing. |
+| 2 | *"Checking the repository https://github.com/toddsmith456/T-Post…"* | nothing to do — this is a plain HTTPS remote and it passes. If you instead see a warning plus **Keep this repository?**, answer **Yes**. |
 | 3 | ~~"Where should the listing text come from?"~~ | not shown — `metadata_sources: []` in `zapstore.yaml` means "the file is the metadata". |
 | 4 | *"Checking whether T-Post is on Zapstore…"* → `not listed` | nothing to do. |
 | 5 | **Nostr signer** (two options) | pick **"Paste a bunker:// URL (recommended)"** |
@@ -203,5 +208,7 @@ a calendar with a 30-day reminder.
 
 - **No `nsec` anywhere.** The wizard only takes a bunker URL. Having the key in Amber
   and the keystore in a password manager means neither half can leak on its own.
-- **The `repository:` line stays in `zapstore.yaml`.** It is the source the app page
-  shows; deleting it brings back the "no source" defect.
+- **The `repository:` line stays in `zapstore.yaml`.**
+  `https://github.com/toddsmith456/T-Post` is the source the app page shows; deleting
+  it brings back the "no source" defect. Development stays on Nostr (ngit); GitHub is
+  the mirror readers and Zapstore both look at.

@@ -55,8 +55,10 @@ zsp check -s ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release
 prints `listed`, `proof.owner` and the published version code. Always check it:
 `zsp` exits 0 even when it published nothing.
 
-`zapstore.yaml` must keep `repository` (the repo's NIP-34 naddr) — without it the
-listing shows no source. Renew the claim before it expires by running the wizard
+`zapstore.yaml` must keep `repository` — without it the listing shows no source. It
+points at <https://github.com/toddsmith456/T-Post>, the GitHub mirror of the Nostr
+repository (ngit `relay.ngit.dev/T-Post`); the GitHub URL is what Zapstore can verify
+over plain HTTPS and what a reader can open without a Nostr client. Renew the claim before it expires by running the wizard
 again; no pipeline can do that step. Background and troubleshooting:
 [reviews/2026-11-21-zapstore-publishing.md](reviews/2026-11-21-zapstore-publishing.md).
 

@@ -13,14 +13,12 @@
 #   SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh
 #
 # `repository` is what the app page shows as the source, and what lets Zapstore
-# verify where T-Post comes from. T-Post's canonical home is a NIP-34 repository
-# on ngit (relay.ngit.dev), not a code forge, so this is the repo's naddr:
-#   naddr1qqr9gt2sdaehgq3q3c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcysxpqqqpmejv08vuz
-#   → kind 30617, owner npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8,
-#     identifier "T-Post"   (https://gitworkshop.dev/<owner>/relay.ngit.dev/T-Post)
-# zsp v2 parses a NIP-34 naddr (or the gitworkshop URL form) here; without it the
-# listing renders with no source at all, which is what went wrong the first time.
-repository: naddr1qqr9gt2sdaehgq3q3c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcysxpqqqpmejv08vuz
+# verify where T-Post comes from. The project is developed on Nostr (ngit:
+# relay.ngit.dev/T-Post, naddr1qqr9gt2sdaehgq3q3c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcysxpqqqpmejv08vuz)
+# and mirrored to GitHub, which is the URL a reader can open without a Nostr
+# client and which zsp can verify over plain HTTPS. Without this line the listing
+# renders with no source at all, which is what went wrong the first time.
+repository: https://github.com/toddsmith456/T-Post
 
 # Zapstore asks for one complete arm64-v8a APK per release. This path is stable
 # across versions (the version lives in the APK, not the filename). When publishing

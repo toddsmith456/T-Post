@@ -255,9 +255,11 @@ two reasons:
    claim from a build key creates a listing that belongs to the wrong entity. The
    project owner has to sign it.
 2. **The listing had no source.** `zapstore.yaml` carried no `repository`, so the app
-   page showed no source at all. zsp v2 accepts a **NIP-34 naddr** there, which is
-   what T-Post needs: its canonical home is a Nostr repository on ngit, not a code
-   forge (there is no GitHub mirror to point at).
+   page showed no source at all. It now names
+   <https://github.com/toddsmith456/T-Post>, the mirror pushed from the Nostr
+   repository. A NIP-34 naddr also works (zsp v2 canonicalises one), but a forge URL
+   is what Zapstore verifies over plain HTTPS and what a reader can open; the naddr is
+   kept in the comments of `zapstore.yaml` for anyone who wants the ngit original.
 
 ### Retraction (complete, verifiable)
 

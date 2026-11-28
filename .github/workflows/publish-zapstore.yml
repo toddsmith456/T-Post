@@ -155,18 +155,43 @@ jobs:
           esac
 
           # ── 3. Export cert + key; accept the key password or the store one ───
+          # KEY_ALIAS is pasted by hand too. Resolve it against the aliases the
+          # keystore actually holds (they are public), and when the keystore has a
+          # single key, that key is unambiguous, so use it rather than fail.
+          KEY_ALIAS_NONL="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')"
+          KEY_ALIAS_TRIM="$(printf '%s' "$KEY_ALIAS_NONL" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
+          ALIASES="$(keytool -list -keystore "$KS" -storepass:env "$STORE_PASS_VAR" 2>/dev/null | sed -n 's/^\([^,]*\),.*$/\1/p')"
+          USE_ALIAS=""
+          for cand in "$KEY_ALIAS_TRIM" "$KEY_ALIAS_NONL" "$KEY_ALIAS"; do
+            [ -n "$cand" ] || continue
+            if printf '%s\n' "$ALIASES" | grep -Fxq -- "$cand"; then
+              USE_ALIAS="$cand"
+              break
+            fi
+          done
+          if [ -z "$USE_ALIAS" ]; then
+            ALIAS_COUNT="$(printf '%s\n' "$ALIASES" | grep -c . || true)"
+            if [ "$ALIAS_COUNT" = "1" ]; then
+              USE_ALIAS="$(printf '%s\n' "$ALIASES" | head -1)"
+              echo "::notice::KEY_ALIAS (${#KEY_ALIAS} characters) does not match the keystore's single alias '$USE_ALIAS'; using that one."
+            else
+              echo "::error::KEY_ALIAS is ${#KEY_ALIAS} characters and matches none of the aliases in the keystore. Aliases present (public): $(printf '%s ' $ALIASES)"
+              exit 1
+            fi
+          fi
+
           import_keystore() {
             rm -f "$TMP_DIR/signing.p12"
             keytool -importkeystore \
               -srckeystore "$KS" \
               -srcstorepass:env "$STORE_PASS_VAR" \
-              -srcalias "$KEY_ALIAS" \
+              -srcalias "$USE_ALIAS" \
               -srckeypass:env "$1" \
               -destkeystore "$TMP_DIR/signing.p12" \
               -deststoretype PKCS12 \
               -deststorepass:env "$STORE_PASS_VAR" \
               -destkeypass:env "$STORE_PASS_VAR" \
-              -noprompt >/dev/null
+              -noprompt >/dev/null 2>&1
           }
 
           candidates KEYPASS "$KEY_PASSWORD" "Key password"
@@ -179,7 +204,7 @@ jobs:
             fi
           done
           if [ -z "$EXPORTED" ]; then
-            echo "::error::Could not export alias '$KEY_ALIAS' from the keystore. Aliases present (these are public):"
+            echo "::error::Could not export alias '$USE_ALIAS' from the keystore. Aliases present (these are public):"
             keytool -list -keystore "$KS" -storepass:env "$STORE_PASS_VAR" 2>&1 | grep -iE "alias name|entry type" || true
             echo "::error::Expected alias: tpost."
             exit 1

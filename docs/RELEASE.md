@@ -21,6 +21,35 @@ Use the helper for every release — it increments both values together:
 ./scripts/make-release.sh 0.2.0
 ```
 
+## Publishing to Zapstore (zapstore.dev)
+
+Since 0.8.4 every Android release is mirrored to Zapstore. It is one command, and it
+does **not** need the signing keystore — only the Nostr key that owns the app's
+certificate claim.
+
+```bash
+SIGN_WITH='nsec1…' ./scripts/publish-zapstore.sh            # or bunker://…
+```
+
+The script verifies the arm64-v8a APK (package, `versionName`, per-ABI
+`versionCode`, release certificate) and refuses to spend a publish attempt on an
+APK the relay would reject, then calls `zsp publish --quiet`. Zapstore answers
+`pending` while its catalog relay reads the APK itself (certificate, ABI, version
+code); the listing appears at `zapstore.dev/apps/social.tpost` a few minutes later.
+
+```bash
+zsp check -s ./app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
+```
+
+prints the listing state and the active claim. Do that before assuming a release
+landed: `zsp` exits 0 even when it publishes nothing.
+
+The one-time setup — the **NIP-C1 claim** that binds the APK certificate
+`7b6945b7…7474f7` to the publishing pubkey — is created by the `zsp` wizard (or by
+`hotbox` + `zsp publish`). It lives on the relay for two years; renew it before
+2028-11-27 by running the wizard again. Full background:
+[reviews/2026-11-21-zapstore-publishing.md](reviews/2026-11-21-zapstore-publishing.md).
+
 ## One-time setup: release signing key
 
 Configure a stable signing key so users can install updates over an existing release. Without it, CI can still build the release variant, but it falls back to the runner's debug signing key; that is not a debug APK, but it is not a stable release identity.

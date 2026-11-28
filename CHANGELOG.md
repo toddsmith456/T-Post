@@ -91,11 +91,13 @@ than adding a second, competing limit:
 Covered by `LinkedMediaDownloaderTest` (`buildVideoFormatSelector_neverExceedsTheCapEvenWithRemovedQuality`,
 `buildCliArgs_dropsExplicitStreamAbove720p`, `availableHeights_hidesStreamsAboveTheCap`).
 
-### Not in this release
+### Added — published on Zapstore (zapstore.dev)
 
-Zapstore publishing. `zsp` v2 changed how apps are published (NIP-C1 certificate
-claims, `zapstore.yaml`, the wizard) and that needs a decision about which Nostr
-identity publishes T-Post, so the research is written up separately:
+T-Post 0.8.4 is listed at <https://zapstore.dev/apps/social.tpost>, published with
+`zsp publish` and a NIP-C1 claim that binds the APK certificate to
+`npub1xs0fk7a…hv7ykz` (active until 2028-11-27). `zapstore.yaml` is committed, and
+`scripts/publish-zapstore.sh` makes the next release a single command that refuses
+to publish an APK the relay would reject. Background and the identity decision:
 `docs/reviews/2026-11-21-zapstore-publishing.md`.
 
 ## [0.8.3] — 2026-11-21

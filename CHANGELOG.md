@@ -4,6 +4,13 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.5] — 2026-11-21
+
+### Added — Outbox (Send When Connected)
+- New **Outbox** tool for queuing posts and media when offline or on poor connections, automatically uploading to Blossom first and publishing to Nostr once validated internet is available (`WorkManager` + short-lived `dataSync` foreground service).
+- Per-attachment Blossom upload state in Room (`outbox_posts`, `outbox_attachments`) for resumable retries.
+- User controls for **Wi-Fi / Unmetered only**, **Expiration** (`Never`, `24h`, `7 days`), **Notify when sent**, **Send Now**, and **Waiting for unlock** notifications when the vault is locked.
+
 ## [0.8.4] — 2026-11-21
 
 Social Bridges release, Android-only. Mastodon / Fediverse is gone, Substack and

@@ -70,34 +70,26 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDirectDebugUnitTest --stacktrace --no-configuration-cache
 
-      - name: Build and verify Android release APK matrix
+      - name: Build and verify Android arm64-v8a release APK
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 || '7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7' }}
-          SKIP_LINT: '1'
-          GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
-        run: ./scripts/build-android-matrix.sh dist
-
-      - name: Build optional R8-minified slim universal APK
-        env:
-          KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: |
           set -euo pipefail
           VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\1/p' version.properties | head -n 1)"
-          ./gradlew :app:assembleDirectRelease -PminifyRelease=true -PenableAbiSplits=false --stacktrace --no-configuration-cache
-          SLIM_SRC="app/build/outputs/apk/direct/release/app-direct-release.apk"
-          SLIM_DST="dist/T-Post-${VERSION_NAME}-direct-universal-slim-release.apk"
-          cp "$SLIM_SRC" "$SLIM_DST"
+          ./gradlew :app:assembleDirectRelease -x lintVitalDirectRelease -x lintVitalAnalyzeDirectRelease -x lintVitalReportDirectRelease --stacktrace --no-configuration-cache
+          mkdir -p dist
+          SRC="app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk"
+          DST="dist/T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk"
+          cp "$SRC" "$DST"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$TOOLS" verify --verbose --print-certs "$SLIM_DST"
-          (cd dist && sha256sum T-Post-"${VERSION_NAME}"-*.apk > SHA256SUMS.txt)
+          SIG_OUT="$("$TOOLS" verify --verbose --print-certs "$DST")"
+          echo "$SIG_OUT" | grep -iq "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256"
+          (cd dist && sha256sum "T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Release notes header

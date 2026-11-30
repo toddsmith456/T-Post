@@ -4,6 +4,11 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.8] — 2026-11-29
+
+### Changed
+- GitHub Release workflow now builds and uploads only `T-Post-<version>-direct-arm64-v8a-release.apk` + `SHA256SUMS.txt`.
+
 ## [0.8.7] — 2026-11-29
 
 ### Fixed

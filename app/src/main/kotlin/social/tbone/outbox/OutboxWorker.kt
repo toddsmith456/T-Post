@@ -16,12 +16,14 @@ import dagger.hilt.components.SingletonComponent
 import social.tbone.R
 import social.tbone.account.AccountRepository
 import social.tbone.bridge.BridgeRelayPublisher
+import social.tbone.config.Tunables
 import social.tbone.crypto.NostrSignerFactory
 import social.tbone.db.OutboxDao
 import social.tbone.db.OutboxPostEntity
 import social.tbone.db.OutboxStatus
+import social.tbone.media.blossom.BlossomClient
 import social.tbone.media.blossom.BlossomUploader
-import social.tbone.nostr.NostrEvent
+import social.tbone.nostr.UnsignedEvent
 import social.tbone.security.AppLockManager
 import social.tbone.settings.AppSettings
 import timber.log.Timber
@@ -91,8 +93,7 @@ class OutboxWorker(
                 continue
             }
 
-            val account = accountRepo.getAccountByNpub(post.accountNpub)
-            val signer = account?.let { signerFactory.createSigner(it) }
+            val signer = signerFactory.forPubkey(post.accountNpub)
             if (signer == null) {
                 dao.updatePost(
                     post.copy(
@@ -128,15 +129,19 @@ class OutboxWorker(
                         break
                     }
                     try {
-                        val result = blossomUploader.uploadFile(
+                        val url = blossomUploader.upload(
                             file = file,
-                            mimeType = att.mimeType,
+                            mime = att.mimeType,
+                            preferredServer = null,
                             signer = signer,
+                            alt = "Outbox attachment",
+                            extension = file.extension.ifBlank { "bin" },
                         )
+                        val sha256 = runCatching { BlossomClient.sha256Hex(file) }.getOrNull()
                         dao.updateAttachment(
                             att.copy(
-                                uploadedUrl = result.url,
-                                uploadedSha256 = result.sha256,
+                                uploadedUrl = url,
+                                uploadedSha256 = sha256,
                             ),
                         )
                     } catch (e: Exception) {
@@ -179,13 +184,21 @@ class OutboxWorker(
                     tags.add(imeta)
                 }
 
-                val event = NostrEvent.createSigned(
+                val unsigned = UnsignedEvent(
                     kind = 1,
                     content = finalContent,
                     tags = tags,
-                    signer = signer,
+                    createdAt = System.currentTimeMillis() / 1000L,
+                    pubkey = signer.pubkey,
                 )
-                relayPublisher.publish(event)
+                val signed = signer.signEvent(unsigned).getOrThrow()
+                val account = accountRepo.getAccount(post.accountNpub)
+                val relays = account?.effectiveRelays()?.ifEmpty { Tunables.NEW_INSTALL_RELAYS }
+                    ?: Tunables.NEW_INSTALL_RELAYS
+                val report = relayPublisher.publish(signed, relays)
+                if (!report.succeeded) {
+                    error("No relays accepted the event")
+                }
 
                 dao.updatePost(
                     post.copy(

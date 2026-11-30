@@ -41,7 +41,7 @@ class OutboxViewModel @Inject constructor(
         onDone: () -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val npub = accountRepository.activeAccountNpub.value ?: return@launch
+            val npub = accountRepository.activeAccount.value?.pubkey ?: return@launch
             val now = System.currentTimeMillis()
             val expiresAt = expirationHours?.let { now + it * 3600_000L }
 

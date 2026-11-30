@@ -14,10 +14,10 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import social.tbone.R
+import social.tbone.Tunables
 import social.tbone.account.AccountRepository
+import social.tbone.account.signer.NostrSignerFactory
 import social.tbone.bridge.BridgeRelayPublisher
-import social.tbone.config.Tunables
-import social.tbone.crypto.NostrSignerFactory
 import social.tbone.db.OutboxDao
 import social.tbone.db.OutboxPostEntity
 import social.tbone.db.OutboxStatus

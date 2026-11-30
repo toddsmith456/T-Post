@@ -11,6 +11,7 @@ import social.tbone.db.AppDatabase
 import social.tbone.db.BookmarkDao
 import social.tbone.db.CalendarEventDao
 import social.tbone.db.EventDao
+import social.tbone.db.OutboxDao
 import social.tbone.db.GeohashMessageDao
 import social.tbone.db.NoteAttachmentDao
 import social.tbone.db.NoteFolderDao

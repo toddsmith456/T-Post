@@ -236,7 +236,7 @@ class OutboxWorker(
 
     private fun createForegroundInfo(text: String): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("T-Post Outbox")
             .setContentText(text)
             .setOngoing(true)
@@ -256,7 +256,7 @@ class OutboxWorker(
     private fun postStatusNotification(id: Int, title: String, text: String) {
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)

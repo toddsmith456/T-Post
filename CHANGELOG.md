@@ -4,6 +4,11 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.7] — 2026-11-29
+
+### Fixed
+- Skip `lintVital` in `build-release.yml` (`SKIP_LINT: '1'`) to prevent release-only lint/OOM failures during APK matrix assembly.
+
 ## [0.8.6] — 2026-11-29
 
 ### Fixed

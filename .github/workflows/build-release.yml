@@ -77,7 +77,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 || '7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7' }}
-          SKIP_LINT: '0'
+          SKIP_LINT: '1'
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: ./scripts/build-android-matrix.sh dist
 

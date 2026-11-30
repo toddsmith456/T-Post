@@ -13,6 +13,8 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import social.tbone.R
 import social.tbone.Tunables
 import social.tbone.account.AccountRepository
@@ -173,15 +175,19 @@ class OutboxWorker(
                     (listOf(post.content.trim()).filter { it.isNotEmpty() } + urls).joinToString("\n\n")
                 }
 
-                val tags = mutableListOf<List<String>>()
+                val tags = mutableListOf<JsonArray>()
                 post.contentWarning?.takeIf { it.isNotBlank() }?.let { cw ->
-                    tags.add(listOf("content-warning", cw))
+                    tags.add(JsonArray(listOf(JsonPrimitive("content-warning"), JsonPrimitive(cw))))
                 }
                 for (att in updatedAttachments) {
                     val url = att.uploadedUrl ?: continue
-                    val imeta = mutableListOf("imeta", "url $url", "m ${att.mimeType}")
-                    att.uploadedSha256?.let { imeta.add("x $it") }
-                    tags.add(imeta)
+                    val imeta = mutableListOf(
+                        JsonPrimitive("imeta"),
+                        JsonPrimitive("url $url"),
+                        JsonPrimitive("m ${att.mimeType}"),
+                    )
+                    att.uploadedSha256?.let { imeta.add(JsonPrimitive("x $it")) }
+                    tags.add(JsonArray(imeta))
                 }
 
                 val unsigned = UnsignedEvent(

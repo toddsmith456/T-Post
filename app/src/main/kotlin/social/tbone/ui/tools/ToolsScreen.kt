@@ -135,7 +135,8 @@ fun ToolsScreen(
             onClick = onOpenScheduledNotes,
         )
 
-        ToolCard(
+        ToolRow(
+            icon = Icons.Outlined.Sync,
             title = "Outbox",
             subtitle = "queue posts & media to send automatically when internet is ready",
             hasBadge = false,

@@ -4,6 +4,12 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.6] — 2026-11-29
+
+### Fixed
+- Fix Kotlin compilation errors in Outbox (`OutboxWorker` `JsonArray` tags, `OutboxViewModel` `activeAccount.first()`, `ToolsScreen` `ToolRow`).
+- Restore executable permissions (`100755`) on `scripts/*.sh` and `packaging/bin/*.sh` for Linux/Alpine CI builds.
+
 ## [0.8.5] — 2026-11-21
 
 ### Added — Outbox (Send When Connected)

@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import social.tbone.account.AccountRepository
@@ -41,7 +42,7 @@ class OutboxViewModel @Inject constructor(
         onDone: () -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val npub = accountRepository.activeAccount.value?.pubkey ?: return@launch
+            val npub = accountRepository.activeAccount.first()?.pubkey ?: return@launch
             val now = System.currentTimeMillis()
             val expiresAt = expirationHours?.let { now + it * 3600_000L }
 

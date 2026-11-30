@@ -60,6 +60,8 @@ import social.tbone.db.ScheduledNoteEntity
 import social.tbone.ui.tools.DeadManSwitchScreen
 import social.tbone.ui.tools.FacebookBridgeScreen
 import social.tbone.ui.tools.ScheduledNoteComposerScreen
+import social.tbone.ui.tools.OutboxComposerScreen
+import social.tbone.ui.tools.OutboxScreen
 import social.tbone.ui.tools.ScheduledNotesScreen
 import social.tbone.ui.tools.ToolsScreen
 import javax.inject.Inject
@@ -175,6 +177,7 @@ fun BonyNavHost() {
                             ToolsScreen(
                                 onOpenFacebookBridge = { navController.navigate(ROUTE_FACEBOOK_BRIDGE) },
                                 onOpenScheduledNotes = { navController.navigate(ROUTE_SCHEDULED_NOTES) },
+                                onOpenOutbox = { navController.navigate("outbox") },
                                 onOpenDeadManSwitch = { navController.navigate(ROUTE_DEAD_MAN_SWITCH) },
                             )
                         }
@@ -193,6 +196,17 @@ fun BonyNavHost() {
                             onEditNote = { id ->
                                 navController.navigate("schedule_composer?mode=${ScheduledNoteEntity.MODE_SCHEDULED}&editId=$id")
                             },
+                        )
+                    }
+                    composable("outbox") {
+                        OutboxScreen(
+                            onBack = { navController.popBackStack() },
+                            onCompose = { navController.navigate("outbox_composer") },
+                        )
+                    }
+                    composable("outbox_composer") {
+                        OutboxComposerScreen(
+                            onBack = { navController.popBackStack() },
                         )
                     }
                     composable(ROUTE_DEAD_MAN_SWITCH) {

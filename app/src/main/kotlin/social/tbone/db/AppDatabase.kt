@@ -25,8 +25,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FacebookBridgeEntity::class,
         FacebookBridgedPostEntity::class,
         ScheduledNoteEntity::class,
+        OutboxPostEntity::class,
+        OutboxAttachmentEntity::class,
     ],
-    version = 22,
+    version = 23,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -37,6 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun calendarEventDao(): CalendarEventDao
     abstract fun noteFolderDao(): NoteFolderDao
     abstract fun noteAttachmentDao(): NoteAttachmentDao
+    abstract fun outboxDao(): OutboxDao
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun decoyNoteDao(): DecoyNoteDao
     abstract fun decoyNoteFolderDao(): DecoyNoteFolderDao
@@ -363,6 +366,40 @@ abstract class AppDatabase : RoomDatabase() {
         /**
          * v22 — Scheduled Notes & Dead Man's Switch shared queue table.
          */
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `outbox_posts` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`accountNpub` TEXT NOT NULL, " +
+                        "`content` TEXT NOT NULL, " +
+                        "`contentWarning` TEXT, " +
+                        "`blossomServersJson` TEXT, " +
+                        "`requireUnmetered` INTEGER NOT NULL, " +
+                        "`expiresAtEpochMs` INTEGER, " +
+                        "`notifyOnSent` INTEGER NOT NULL, " +
+                        "`status` TEXT NOT NULL, " +
+                        "`lastError` TEXT, " +
+                        "`retryCount` INTEGER NOT NULL, " +
+                        "`createdAtEpochMs` INTEGER NOT NULL, " +
+                        "`sentAtEpochMs` INTEGER)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `outbox_attachments` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`postId` INTEGER NOT NULL, " +
+                        "`localFilePath` TEXT NOT NULL, " +
+                        "`mimeType` TEXT NOT NULL, " +
+                        "`sizeBytes` INTEGER NOT NULL, " +
+                        "`uploadedUrl` TEXT, " +
+                        "`uploadedSha256` TEXT, " +
+                        "`sortOrder` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`postId`) REFERENCES `outbox_posts`(`id`) ON DELETE CASCADE)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_outbox_attachments_postId` ON `outbox_attachments` (`postId`)")
+            }
+        }
+
         val MIGRATION_21_22 = object : Migration(21, 22) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

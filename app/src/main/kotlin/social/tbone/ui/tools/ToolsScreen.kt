@@ -43,6 +43,7 @@ import social.tbone.ui.theme.appBorder
 fun ToolsScreen(
     onOpenFacebookBridge: () -> Unit,
     onOpenScheduledNotes: () -> Unit,
+    onOpenOutbox: () -> Unit = {},
     onOpenDeadManSwitch: () -> Unit,
     viewModel: ToolsViewModel = hiltViewModel(),
 ) {
@@ -132,6 +133,13 @@ fun ToolsScreen(
             subtitle = scheduledSubtitle,
             hasBadge = summary.pendingScheduledNotes > 0,
             onClick = onOpenScheduledNotes,
+        )
+
+        ToolCard(
+            title = "Outbox",
+            subtitle = "queue posts & media to send automatically when internet is ready",
+            hasBadge = false,
+            onClick = onOpenOutbox,
         )
 
         // Stealth: when hidden via secondary PIN, Dead Man's Switch is

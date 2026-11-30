@@ -1,0 +1,270 @@
+package social.tbone.outbox
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import androidx.work.WorkerParameters
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import social.tbone.R
+import social.tbone.account.AccountRepository
+import social.tbone.bridge.BridgeRelayPublisher
+import social.tbone.crypto.NostrSignerFactory
+import social.tbone.db.OutboxDao
+import social.tbone.db.OutboxPostEntity
+import social.tbone.db.OutboxStatus
+import social.tbone.media.blossom.BlossomUploader
+import social.tbone.nostr.NostrEvent
+import social.tbone.security.AppLockManager
+import social.tbone.settings.AppSettings
+import timber.log.Timber
+import java.io.File
+
+class OutboxWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface OutboxEntryPoint {
+        fun outboxDao(): OutboxDao
+        fun accountRepository(): AccountRepository
+        fun signerFactory(): NostrSignerFactory
+        fun blossomUploader(): BlossomUploader
+        fun relayPublisher(): BridgeRelayPublisher
+        fun appSettings(): AppSettings
+        fun appLockManager(): AppLockManager
+    }
+
+    override suspend fun doWork(): Result {
+        ensureNotificationChannel()
+        setForeground(createForegroundInfo("Checking outbox…"))
+
+        val entryPoint = EntryPointAccessors.fromApplication(
+            applicationContext,
+            OutboxEntryPoint::class.java,
+        )
+        val dao = entryPoint.outboxDao()
+        val appLockManager = entryPoint.appLockManager()
+        val accountRepo = entryPoint.accountRepository()
+        val signerFactory = entryPoint.signerFactory()
+        val blossomUploader = entryPoint.blossomUploader()
+        val relayPublisher = entryPoint.relayPublisher()
+
+        val pending = dao.getPendingPosts()
+        if (pending.isEmpty()) return Result.success()
+
+        var needsRetry = false
+        val now = System.currentTimeMillis()
+
+        for (post in pending) {
+            if (post.expiresAtEpochMs != null && now > post.expiresAtEpochMs) {
+                dao.updatePost(
+                    post.copy(
+                        status = OutboxStatus.FAILED,
+                        lastError = "Expired before network became available",
+                    ),
+                )
+                postStatusNotification(
+                    post.id.toInt(),
+                    "Queued post expired",
+                    "Could not send before expiration.",
+                )
+                continue
+            }
+
+            if (appLockManager.isLocked.value) {
+                dao.updatePost(post.copy(status = OutboxStatus.WAITING_UNLOCK))
+                postStatusNotification(
+                    post.id.toInt(),
+                    "Queued post ready to send",
+                    "Tap to unlock T-Post and publish.",
+                )
+                continue
+            }
+
+            val account = accountRepo.getAccountByNpub(post.accountNpub)
+            val signer = account?.let { signerFactory.createSigner(it) }
+            if (signer == null) {
+                dao.updatePost(
+                    post.copy(
+                        status = OutboxStatus.WAITING_UNLOCK,
+                        lastError = "Signer unavailable while locked",
+                    ),
+                )
+                postStatusNotification(
+                    post.id.toInt(),
+                    "Queued post ready to send",
+                    "Tap to unlock T-Post and publish.",
+                )
+                continue
+            }
+
+            // Phase 1: Blossom upload for any attachments not yet uploaded
+            val attachments = dao.getAttachmentsForPost(post.id)
+            var uploadFailed = false
+            if (attachments.isNotEmpty()) {
+                dao.updatePost(post.copy(status = OutboxStatus.UPLOADING))
+                setForeground(createForegroundInfo("Uploading media for queued post…"))
+                for (att in attachments) {
+                    if (att.uploadedUrl != null) continue
+                    val file = File(att.localFilePath)
+                    if (!file.exists()) {
+                        dao.updatePost(
+                            post.copy(
+                                status = OutboxStatus.FAILED,
+                                lastError = "Attachment file missing",
+                            ),
+                        )
+                        uploadFailed = true
+                        break
+                    }
+                    try {
+                        val result = blossomUploader.uploadFile(
+                            file = file,
+                            mimeType = att.mimeType,
+                            signer = signer,
+                        )
+                        dao.updateAttachment(
+                            att.copy(
+                                uploadedUrl = result.url,
+                                uploadedSha256 = result.sha256,
+                            ),
+                        )
+                    } catch (e: Exception) {
+                        Timber.w(e, "Outbox Blossom upload failed for post %d", post.id)
+                        dao.updatePost(
+                            post.copy(
+                                status = OutboxStatus.WAITING_NETWORK,
+                                lastError = e.message ?: "Blossom upload failed",
+                                retryCount = post.retryCount + 1,
+                            ),
+                        )
+                        uploadFailed = true
+                        needsRetry = true
+                        break
+                    }
+                }
+            }
+            if (uploadFailed) continue
+
+            // Phase 2: Publish Nostr event
+            dao.updatePost(post.copy(status = OutboxStatus.PUBLISHING))
+            setForeground(createForegroundInfo("Publishing queued post…"))
+            try {
+                val updatedAttachments = dao.getAttachmentsForPost(post.id)
+                val urls = updatedAttachments.mapNotNull { it.uploadedUrl }
+                val finalContent = if (urls.isEmpty()) {
+                    post.content
+                } else {
+                    (listOf(post.content.trim()).filter { it.isNotEmpty() } + urls).joinToString("\n\n")
+                }
+
+                val tags = mutableListOf<List<String>>()
+                post.contentWarning?.takeIf { it.isNotBlank() }?.let { cw ->
+                    tags.add(listOf("content-warning", cw))
+                }
+                for (att in updatedAttachments) {
+                    val url = att.uploadedUrl ?: continue
+                    val imeta = mutableListOf("imeta", "url $url", "m ${att.mimeType}")
+                    att.uploadedSha256?.let { imeta.add("x $it") }
+                    tags.add(imeta)
+                }
+
+                val event = NostrEvent.createSigned(
+                    kind = 1,
+                    content = finalContent,
+                    tags = tags,
+                    signer = signer,
+                )
+                relayPublisher.publish(event)
+
+                dao.updatePost(
+                    post.copy(
+                        status = OutboxStatus.SENT,
+                        lastError = null,
+                        sentAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+                // Clean up private media copies
+                for (att in updatedAttachments) {
+                    runCatching { File(att.localFilePath).delete() }
+                }
+                if (post.notifyOnSent) {
+                    postStatusNotification(
+                        post.id.toInt(),
+                        "Queued post sent",
+                        finalContent.take(80),
+                    )
+                }
+            } catch (e: Exception) {
+                Timber.w(e, "Outbox Nostr publish failed for post %d", post.id)
+                dao.updatePost(
+                    post.copy(
+                        status = OutboxStatus.WAITING_NETWORK,
+                        lastError = e.message ?: "Relay publish failed",
+                        retryCount = post.retryCount + 1,
+                    ),
+                )
+                needsRetry = true
+            }
+        }
+
+        return if (needsRetry) Result.retry() else Result.success()
+    }
+
+    private fun createForegroundInfo(text: String): ForegroundInfo {
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("T-Post Outbox")
+            .setContentText(text)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                FOREGROUND_NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            ForegroundInfo(FOREGROUND_NOTIF_ID, notification)
+        }
+    }
+
+    private fun postStatusNotification(id: Int, title: String, text: String) {
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(10_000 + id, notification)
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Outbox Sync",
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "tpost_outbox"
+        private const val FOREGROUND_NOTIF_ID = 4201
+    }
+}

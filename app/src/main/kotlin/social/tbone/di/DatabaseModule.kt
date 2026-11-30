@@ -49,11 +49,15 @@ object DatabaseModule {
                 AppDatabase.MIGRATION_19_20,
                 AppDatabase.MIGRATION_20_21,
                 AppDatabase.MIGRATION_21_22,
+                AppDatabase.MIGRATION_22_23,
             )
             .build()
 
     @Provides
     fun provideEventDao(db: AppDatabase): EventDao = db.eventDao()
+
+    @Provides
+    fun provideOutboxDao(db: AppDatabase): OutboxDao = db.outboxDao()
 
     @Provides
     fun provideGeohashMessageDao(db: AppDatabase): GeohashMessageDao = db.geohashMessageDao()

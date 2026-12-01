@@ -22,6 +22,7 @@ read_prop() {
 
 VERSION_CODE="$(read_prop versionCode)"
 VERSION_NAME="$(read_prop versionName)"
+echo "DEBUG: VERSION_CODE='$VERSION_CODE' VERSION_NAME='$VERSION_NAME' TAG='$TAG'"
 [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] && [ "$VERSION_CODE" -gt 0 ] ||
   fail "version.properties versionCode must be a positive integer (got '$VERSION_CODE')"
 [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||

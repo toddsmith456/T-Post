@@ -4,7 +4,7 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.8.11] — 2026-12-01
+## [0.8.12] — 2026-12-01
 
 ### Fixed
 - Outbox now auto-sends when network returns: `ConnectivityChangeReceiver` re-enqueues pending work immediately on `CONNECTIVITY_CHANGE`, `BootCompletedReceiver` recovers after reboot, and `needsRetry` is set when the vault is locked so WorkManager retries instead of abandoning the queue.

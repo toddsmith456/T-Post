@@ -84,7 +84,7 @@ class OutboxViewModel @Inject constructor(
                 outboxDao.insertAttachments(attachments)
             }
 
-            outboxScheduler.scheduleSync(requireUnmetered = requireUnmetered)
+            outboxScheduler.schedulePending()
             withContext(Dispatchers.Main) { onDone() }
         }
     }
@@ -92,7 +92,7 @@ class OutboxViewModel @Inject constructor(
     fun sendNow(post: OutboxPostEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             outboxDao.updatePost(post.copy(status = OutboxStatus.WAITING_NETWORK, lastError = null))
-            outboxScheduler.triggerImmediate()
+            outboxScheduler.triggerImmediate(post.id)
         }
     }
 

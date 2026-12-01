@@ -13,6 +13,8 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import social.tbone.R
@@ -48,7 +50,7 @@ class OutboxWorker(
         fun appLockManager(): AppLockManager
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = workMutex.withLock {
         ensureNotificationChannel()
         setForeground(createForegroundInfo("Checking outbox…"))
 
@@ -63,8 +65,14 @@ class OutboxWorker(
         val blossomUploader = entryPoint.blossomUploader()
         val relayPublisher = entryPoint.relayPublisher()
 
-        val pending = dao.getPendingPosts()
-        if (pending.isEmpty()) return Result.success()
+        // Scope this run to what its constraint and input allow: the CONNECTED
+        // work must never touch "Wi-Fi only" posts, and "Send Now" targets one
+        // post. Empty after filtering → exit before flashing the foreground
+        // notification for a no-op run.
+        val allowUnmetered = inputData.getBoolean(KEY_ALLOW_UNMETERED, false)
+        val onlyPostId = inputData.getLong(KEY_ONLY_POST_ID, NO_POST_FILTER)
+        val pending = selectPending(dao.getPendingPosts(), allowUnmetered, onlyPostId)
+        if (pending.isEmpty()) return@withLock Result.success()
 
         var needsRetry = false
         val now = System.currentTimeMillis()
@@ -92,6 +100,7 @@ class OutboxWorker(
                     "Queued post ready to send",
                     "Tap to unlock T-Post and publish.",
                 )
+                needsRetry = true
                 continue
             }
 
@@ -108,6 +117,7 @@ class OutboxWorker(
                     "Queued post ready to send",
                     "Tap to unlock T-Post and publish.",
                 )
+                needsRetry = true
                 continue
             }
 
@@ -237,7 +247,7 @@ class OutboxWorker(
             }
         }
 
-        return if (needsRetry) Result.retry() else Result.success()
+        return@withLock if (needsRetry) Result.retry() else Result.success()
     }
 
     private fun createForegroundInfo(text: String): ForegroundInfo {
@@ -285,5 +295,34 @@ class OutboxWorker(
     companion object {
         private const val CHANNEL_ID = "tpost_outbox"
         private const val FOREGROUND_NOTIF_ID = 4201
+
+        /** Input: this run may drain posts flagged `requireUnmetered`. */
+        internal const val KEY_ALLOW_UNMETERED = "allow_unmetered"
+
+        /** Input: when != [NO_POST_FILTER], drain only that post id (Send Now). */
+        internal const val KEY_ONLY_POST_ID = "only_post_id"
+
+        internal const val NO_POST_FILTER = -1L
+
+        /**
+         * Serialises runs across the three unique works: two can be eligible
+         * at the same instant (e.g. Wi-Fi just connected), and without this
+         * they could upload/publish the same post twice.
+         */
+        private val workMutex = Mutex()
+
+        /**
+         * Pure selection rule (unit-tested): which pending posts this run may
+         * process, given its input flags.
+         */
+        internal fun selectPending(
+            pending: List<OutboxPostEntity>,
+            allowUnmetered: Boolean,
+            onlyPostId: Long,
+        ): List<OutboxPostEntity> = when {
+            onlyPostId != NO_POST_FILTER -> pending.filter { it.id == onlyPostId }
+            allowUnmetered -> pending
+            else -> pending.filter { !it.requireUnmetered }
+        }
     }
 }

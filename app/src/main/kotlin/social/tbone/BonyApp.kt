@@ -1,6 +1,8 @@
 package social.tbone
 
 import android.app.Application
+import android.content.IntentFilter
+import android.net.ConnectivityManager
 import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
@@ -14,6 +16,7 @@ import social.tbone.logging.FileLoggingTree
 import social.tbone.logging.LOG_FILE_NAME
 import social.tbone.nostr.identity.Phrase
 import social.tbone.nostr.relay.RelayConnection
+import social.tbone.outbox.ConnectivityChangeReceiver
 import social.tbone.settings.AppSettings
 import social.tbone.settings.OrbotHelper
 import social.tbone.settings.OrbotStatus
@@ -31,6 +34,7 @@ class BonyApp : Application() {
     @Inject lateinit var applicationScope: CoroutineScope
     @Inject lateinit var facebookBridgeManager: social.tbone.bridge.FacebookBridgeManager
     @Inject lateinit var scheduledNoteManager: social.tbone.schedule.ScheduledNoteManager
+    @Inject lateinit var outboxScheduler: social.tbone.outbox.OutboxScheduler
 
     override fun onCreate() {
         super.onCreate()
@@ -81,7 +85,18 @@ class BonyApp : Application() {
             try {
                 scheduledNoteManager.rescheduleAllPending()
             } catch (_: Exception) { }
+            try {
+                outboxScheduler.rescheduleIfPending()
+            } catch (_: Exception) { }
         }
+
+        // Dynamically register the outbox connectivity receiver so pending
+        // outbox work is re-enqueued immediately when the network returns.
+        // CONNECTIVITY_CHANGE cannot be manifest-declared on API 24+.
+        try {
+            val filter = IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION)
+            registerReceiver(ConnectivityChangeReceiver(), filter)
+        } catch (_: Exception) { }
 
         // Keep Coil's image loader in sync with Tor + lightweight cache toggle.
         // Lightweight = 64 MB cap; otherwise Coil default (~250 MB).

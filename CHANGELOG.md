@@ -4,6 +4,11 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.9] — 2026-11-29
+
+### Fixed
+- Fallback to any built release APK in `app/build/outputs/apk/direct/release/` when copying `arm64-v8a` artifact.
+
 ## [0.8.8] — 2026-11-29
 
 ### Changed

@@ -84,6 +84,9 @@ jobs:
           ./gradlew :app:assembleDirectRelease -x lintVitalDirectRelease -x lintVitalAnalyzeDirectRelease -x lintVitalReportDirectRelease --stacktrace --no-configuration-cache
           mkdir -p dist
           SRC="app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk"
+          if [ ! -f "$SRC" ]; then
+            SRC=$(find app/build/outputs/apk/direct/release -maxdepth 1 -name '*.apk' | head -n 1)
+          fi
           DST="dist/T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk"
           cp "$SRC" "$DST"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)

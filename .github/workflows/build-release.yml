@@ -10,6 +10,10 @@ on:
   push:
     tags:
       - 'v*'
+  # Manual dispatch (used by .github/workflows/dispatch-hub.yml, since
+  # deploy-key pushes no longer create workflow runs). Pick the release tag
+  # as the ref — the version gate requires GITHUB_REF to be v<versionName>.
+  workflow_dispatch:
 
 permissions:
   contents: write # needed to create the GitHub Release and upload its files

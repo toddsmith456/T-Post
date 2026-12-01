@@ -183,6 +183,9 @@ android {
                     "proguard-rules.pro"
                 )
             }
+            // IS_BETA is referenced in SettingsScreen.kt; define it for release
+            // too so directRelease compiles. beta overrides it to true below.
+            buildConfigField("boolean", "IS_BETA", "false")
             // Omit VCS metadata from release APKs for reproducible FOSS builds.
             vcsInfo {
                 include = false

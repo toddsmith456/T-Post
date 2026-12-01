@@ -13,8 +13,8 @@ name: Publish to Zapstore
 #   ZAPSTORE_SIGN_WITH  bunker://… (recommended) or nsec1… for the T-Post profile,
 #                       npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8
 #
-# The keystore must be the one whose certificate is 7b6945b7…7474f7, i.e. the key
-# that signed 0.8.4. The C1 proof is only valid when the certificate of the APK and
+# The keystore must be the one whose certificate is 14ec182b…e930b5 (this fork's
+# release key). The C1 proof is only valid when the certificate of the APK and
 # the certificate extracted here are the same, and the workflow refuses otherwise.
 
 on:
@@ -230,7 +230,7 @@ jobs:
 
           # ── 4. Pin the release identity: the proof is worthless if it is not ─
           CERT_SHA256="$(openssl x509 -in "$TMP_DIR/cert.pem" -outform DER | sha256sum | awk '{print $1}')"
-          EXPECTED="7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
+          EXPECTED="14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5"
           if [ "$CERT_SHA256" != "$EXPECTED" ]; then
             echo "::error::Extracted cert SHA-256 ($CERT_SHA256) does not match the T-Post release identity ($EXPECTED). Wrong keystore."
             exit 1

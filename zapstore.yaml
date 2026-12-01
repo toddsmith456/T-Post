@@ -18,7 +18,7 @@
 # and mirrored to GitHub, which is the URL a reader can open without a Nostr
 # client and which zsp can verify over plain HTTPS. Without this line the listing
 # renders with no source at all, which is what went wrong the first time.
-repository: https://github.com/toddsmith456/T-Post
+repository: https://github.com/toddsmith456/Tpost
 
 # The Release APK Matrix workflow attaches every ABI to the GitHub release; the
 # catalog takes exactly one complete arm64-v8a APK, so pick it out of the set.
@@ -61,7 +61,7 @@ description: |
   T-Post installs alongside other Nostr clients: package `social.tpost`.
 
 license: GPL-3.0-or-later
-website: https://github.com/toddsmith456/T-Post
+website: https://github.com/toddsmith456/Tpost
 tags:
   - nostr
   - social

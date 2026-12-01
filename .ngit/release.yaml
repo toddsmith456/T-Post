@@ -33,7 +33,7 @@ assets:
     android:
       version_code: 141
       certificate_sha256:
-        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+        - 14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5
   - file: app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
     filename: T-Post-{version}-direct-arm64-v8a-release.apk
     mime: application/vnd.android.package-archive
@@ -42,7 +42,7 @@ assets:
     android:
       version_code: 142
       certificate_sha256:
-        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+        - 14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5
   - file: app/build/outputs/apk/direct/release/app-direct-x86-release.apk
     filename: T-Post-{version}-direct-x86-release.apk
     mime: application/vnd.android.package-archive
@@ -51,7 +51,7 @@ assets:
     android:
       version_code: 143
       certificate_sha256:
-        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+        - 14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5
   - file: app/build/outputs/apk/direct/release/app-direct-x86_64-release.apk
     filename: T-Post-{version}-direct-x86_64-release.apk
     mime: application/vnd.android.package-archive
@@ -60,7 +60,7 @@ assets:
     android:
       version_code: 144
       certificate_sha256:
-        - 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7
+        - 14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5
   - file: dist/SHA256SUMS.txt
     filename: SHA256SUMS.txt
     mime: text/plain

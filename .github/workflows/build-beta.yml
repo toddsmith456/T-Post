@@ -52,7 +52,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: chmod +x gradlew
-          ./gradlew :app:assembleDirectBeta --stacktrace --no-configuration-cache
+          chmod +x gradlew && ./gradlew :app:assembleDirectBeta --stacktrace --no-configuration-cache
       - name: Run unit tests
         run: ./gradlew :app:testDirectBetaUnitTest --stacktrace --no-configuration-cache
       - name: Build and test production release variants

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import social.tbone.account.AccountRepository
 import social.tbone.db.OutboxAttachmentEntity
 import social.tbone.db.OutboxDao
@@ -84,7 +85,7 @@ class OutboxViewModel @Inject constructor(
             }
 
             outboxScheduler.scheduleSync(requireUnmetered = requireUnmetered)
-            launch(Dispatchers.Main) { onDone() }
+            withContext(Dispatchers.Main) { onDone() }
         }
     }
 

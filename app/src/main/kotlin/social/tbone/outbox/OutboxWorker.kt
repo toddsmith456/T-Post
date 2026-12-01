@@ -165,7 +165,7 @@ class OutboxWorker(
 
             // Phase 2: Publish Nostr event
             dao.updatePost(post.copy(status = OutboxStatus.PUBLISHING))
-            setForeground(createForegroundInfo("Publishing queued post…"))
+            runCatching { setForeground(createForegroundInfo("Publishing queued post…")) }
             try {
                 val updatedAttachments = dao.getAttachmentsForPost(post.id)
                 val urls = updatedAttachments.mapNotNull { it.uploadedUrl }

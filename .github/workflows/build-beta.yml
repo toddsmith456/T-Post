@@ -67,12 +67,15 @@ jobs:
           ./gradlew :app:assembleDirectRelease :app:testDirectReleaseUnitTest --stacktrace --no-configuration-cache
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           AAPT="$(dirname "$TOOLS")/aapt2"
-          "$TOOLS" verify --verbose --print-certs app/build/outputs/apk/direct/release/app-direct-universal-release.apk
-          "$AAPT" dump badging app/build/outputs/apk/direct/release/app-direct-universal-release.apk | grep "package: name='social.tpost'"
+          SRC=app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk
+          if [ ! -f "$SRC" ]; then SRC=$(find app/build/outputs/apk/direct/release -maxdepth 1 -name '*.apk' | head -n 1); fi
+          "$TOOLS" verify --verbose --print-certs "$SRC"
+          "$AAPT" dump badging "$SRC" | grep "package: name='social.tpost'"
       - name: Verify identity, signature and checksum
         run: |
           set -euo pipefail
-          APK=app/build/outputs/apk/direct/beta/app-direct-universal-beta.apk
+          APK=app/build/outputs/apk/direct/beta/app-direct-arm64-v8a-beta.apk
+          if [ ! -f "$APK" ]; then APK=$(find app/build/outputs/apk/direct/beta -maxdepth 1 -name '*.apk' | head -n 1); fi
           test -f "$APK"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           AAPT="$(dirname "$TOOLS")/aapt2"

@@ -91,7 +91,7 @@ jobs:
           cp "$SRC" "$DST"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           SIG_OUT="$("$TOOLS" verify --verbose --print-certs "$DST")"
-          echo "$SIG_OUT" | grep -iq "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256"
+          echo "$SIG_OUT" | grep -iq "$EXPECTED_CERT_SHA256" || { echo "$SIG_OUT"; exit 1; }
           (cd dist && sha256sum "T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 

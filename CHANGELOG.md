@@ -4,6 +4,11 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.10] — 2026-11-29
+
+### Fixed
+- Match `EXPECTED_CERT_SHA256` directly in `apksigner` output.
+
 ## [0.8.9] — 2026-11-29
 
 ### Fixed

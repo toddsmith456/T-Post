@@ -27,7 +27,12 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: ''
+          # Explicit so the build never depends on whatever happens to be
+          # preinstalled in the runner image: compileSdk 34 needs
+          # platforms;android-34 + build-tools;34.0.0 (aapt2/apksigner for
+          # the verify step). Empty packages let a stale image kill the
+          # Gradle configuration phase seconds in.
+          packages: platforms;android-34 build-tools;34.0.0 platform-tools
       - name: Require and decode stable signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

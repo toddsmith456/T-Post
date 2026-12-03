@@ -4,6 +4,15 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.13] — 2026-12-02
+
+### Added
+- File-explorer style Media folders: visible clickable folder tiles/rows positioned above files (both grid and list view), navigating into a dedicated folder view (`← <folder>` top bar + back navigation), with `Create folder` actions in the top bar, upload panel, and empty library state plus per-folder Blossom URL deduplication.
+
+### Fixed
+- Restyled Outbox screens (`OutboxScreen`, `OutboxComposerScreen`, and the `ToolsScreen` entry) to use `BonyColors` / `BonyType` / `appBorder` styling instead of default Material 3 container purple.
+- Restored `toddsmith456/T-Post` release/Zapstore pins (`7b6945b7...`), set explicit `android-34` / `build-tools;34.0.0` SDK packages in CI/release workflows, and ensured executable permissions (`100755`) on `gradlew` and repo scripts.
+
 ## [0.8.12] — 2026-12-01
 
 ### Fixed

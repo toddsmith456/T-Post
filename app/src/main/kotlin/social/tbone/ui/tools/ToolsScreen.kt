@@ -135,9 +135,17 @@ fun ToolsScreen(
             onClick = onOpenScheduledNotes,
         )
 
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .height(1.dp)
+                .background(BonyColors.Rule),
+        )
+
         ToolRow(
             icon = Icons.Outlined.Sync,
-            title = "Outbox",
+            title = "outbox",
             subtitle = "queue posts & media to send automatically when internet is ready",
             hasBadge = false,
             onClick = onOpenOutbox,

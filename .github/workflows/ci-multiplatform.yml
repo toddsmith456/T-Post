@@ -17,6 +17,7 @@ jobs:
           java-version: '17'
       - name: Privacy & no-WebXDC static gates
         run: |
+          chmod +x gradlew scripts/*.sh
           bash scripts/privacy-check.sh
           bash scripts/no-webxdc-check.sh
           bash scripts/verify-release-version.sh
@@ -42,6 +43,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-34 build-tools;34.0.0 platform-tools
       - name: Run Android unit tests (direct)
         run: |
+          chmod +x gradlew
           ./gradlew :app:testDirectDebugUnitTest --no-daemon --no-configuration-cache

@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
@@ -51,6 +52,7 @@ fun MediaUploadPanel(
     onPickKind: (UploadKind) -> Unit,
     onDownloadLinkedMedia: () -> Unit,
     onAddBlossomLink: () -> Unit,
+    onCreateFolder: (() -> Unit)? = null,
     onManageServers: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -183,7 +185,44 @@ fun MediaUploadPanel(
                     ),
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            if (onCreateFolder != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .appBorder(1.dp, BonyColors.Rule)
+                        .background(BonyColors.SurfaceAlt)
+                        .clickable(enabled = !uploading) { onCreateFolder() }
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CreateNewFolder,
+                        contentDescription = null,
+                        tint = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "New folder",
+                            style = BonyType.tag.copy(
+                                color = if (!uploading) BonyColors.Text else BonyColors.TextMute,
+                            ),
+                        )
+                        Text(
+                            text = "Organize files into clickable folders",
+                            style = BonyType.metaDim.copy(color = BonyColors.TextMute),
+                        )
+                    }
+                    Text(
+                        text = "+",
+                        style = BonyType.body.copy(
+                            color = if (!uploading) BonyColors.Accent else BonyColors.TextMute,
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
 
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

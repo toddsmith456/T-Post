@@ -3,31 +3,33 @@ package social.tbone.ui.tools
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -37,10 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import social.tbone.ui.theme.BonyColors
+import social.tbone.ui.theme.BonyType
+import social.tbone.ui.theme.appBorder
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutboxComposerScreen(
     onBack: () -> Unit,
@@ -63,30 +68,95 @@ fun OutboxComposerScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Queue Post") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+    val canQueue = content.isNotBlank() || mediaUris.isNotEmpty()
+    val submitQueue = {
+        viewModel.queuePost(
+            content = content,
+            contentWarning = contentWarning,
+            mediaUris = mediaUris.toList(),
+            requireUnmetered = requireUnmetered,
+            expirationHours = expirationHours,
+            notifyOnSent = notifyOnSent,
+            onDone = onBack,
+        )
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = BonyColors.Accent,
+        unfocusedBorderColor = BonyColors.RuleStrong,
+        focusedTextColor = BonyColors.Text,
+        unfocusedTextColor = BonyColors.Text,
+        cursorColor = BonyColors.Accent,
+        focusedLabelColor = BonyColors.Accent,
+        unfocusedLabelColor = BonyColors.TextMute,
+        focusedContainerColor = BonyColors.Surface,
+        unfocusedContainerColor = BonyColors.Surface,
+    )
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = BonyColors.Bg,
+        checkedTrackColor = BonyColors.Accent,
+        uncheckedThumbColor = BonyColors.TextDim,
+        uncheckedTrackColor = BonyColors.SurfaceAlt,
+        uncheckedBorderColor = BonyColors.RuleStrong,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BonyColors.Bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        // ── Top bar ──────────────────────────────────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Back",
+                tint = BonyColors.Text,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clickable(onClick = onBack),
             )
-        },
-    ) { padding ->
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "queue post",
+                style = BonyType.body.copy(color = BonyColors.Text),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "queue",
+                style = BonyType.caption.copy(
+                    color = if (canQueue) BonyColors.Bg else BonyColors.TextMute,
+                ),
+                modifier = Modifier
+                    .background(if (canQueue) BonyColors.Accent else BonyColors.SurfaceAlt)
+                    .appBorder(1.dp, if (canQueue) BonyColors.Accent else BonyColors.Rule)
+                    .clickable(enabled = canQueue, onClick = submitQueue)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BonyColors.Rule))
+
+        // ── Body ─────────────────────────────────────────────────────────────
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             OutlinedTextField(
                 value = content,
                 onValueChange = { content = it },
-                label = { Text("Note content") },
+                label = { Text("Note content", style = BonyType.caption) },
+                textStyle = BonyType.body.copy(color = BonyColors.Text),
+                colors = fieldColors,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(140.dp),
@@ -95,79 +165,142 @@ fun OutboxComposerScreen(
             OutlinedTextField(
                 value = contentWarning,
                 onValueChange = { contentWarning = it },
-                label = { Text("Content warning (optional)") },
+                label = { Text("Content warning (optional)", style = BonyType.caption) },
+                textStyle = BonyType.body.copy(color = BonyColors.Text),
+                colors = fieldColors,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedButton(
-                onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*")) },
-                modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .appBorder(1.dp, BonyColors.AccentDim)
+                    .background(BonyColors.SurfaceAlt)
+                    .clickable { picker.launch(arrayOf("image/*", "video/*", "audio/*")) }
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.AttachFile, contentDescription = null)
-                Spacer(Modifier.padding(4.dp))
+                Icon(
+                    imageVector = Icons.Outlined.AttachFile,
+                    contentDescription = null,
+                    tint = BonyColors.Accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    if (mediaUris.isEmpty()) "Attach media (uploaded to Blossom)"
-                    else "${mediaUris.size} file(s) attached",
+                    text = if (mediaUris.isEmpty()) {
+                        "attach media (uploaded to Blossom)"
+                    } else {
+                        "${mediaUris.size} file(s) attached"
+                    },
+                    style = BonyType.meta.copy(color = BonyColors.Text),
+                    modifier = Modifier.weight(1f),
                 )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Wi-Fi / Unmetered only", style = MaterialTheme.typography.bodyLarge)
-                Switch(checked = requireUnmetered, onCheckedChange = { requireUnmetered = it })
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Notify when sent", style = MaterialTheme.typography.bodyLarge)
-                Switch(checked = notifyOnSent, onCheckedChange = { notifyOnSent = it })
-            }
-
-            Text("Expiration", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = expirationHours == null,
-                    onClick = { expirationHours = null },
-                    label = { Text("Never") },
-                )
-                FilterChip(
-                    selected = expirationHours == 24,
-                    onClick = { expirationHours = 24 },
-                    label = { Text("24h") },
-                )
-                FilterChip(
-                    selected = expirationHours == 168,
-                    onClick = { expirationHours = 168 },
-                    label = { Text("7 days") },
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Button(
-                onClick = {
-                    viewModel.queuePost(
-                        content = content,
-                        contentWarning = contentWarning,
-                        mediaUris = mediaUris.toList(),
-                        requireUnmetered = requireUnmetered,
-                        expirationHours = expirationHours,
-                        notifyOnSent = notifyOnSent,
-                        onDone = onBack,
+                if (mediaUris.isNotEmpty()) {
+                    Text(
+                        text = "clear",
+                        style = BonyType.caption.copy(color = BonyColors.Danger),
+                        modifier = Modifier
+                            .clickable { mediaUris.clear() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                     )
-                },
-                enabled = content.isNotBlank() || mediaUris.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth(),
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .appBorder(1.dp, BonyColors.Rule)
+                    .background(BonyColors.Surface)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Queue for Send When Connected")
+                Text("wi-fi / unmetered only", style = BonyType.meta.copy(color = BonyColors.Text))
+                Switch(
+                    checked = requireUnmetered,
+                    onCheckedChange = { requireUnmetered = it },
+                    colors = switchColors,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .appBorder(1.dp, BonyColors.Rule)
+                    .background(BonyColors.Surface)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("notify when sent", style = BonyType.meta.copy(color = BonyColors.Text))
+                Switch(
+                    checked = notifyOnSent,
+                    onCheckedChange = { notifyOnSent = it },
+                    colors = switchColors,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("expiration", style = BonyType.caption.copy(color = BonyColors.TextMute))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutboxChoiceChip(
+                        label = "never",
+                        selected = expirationHours == null,
+                        onClick = { expirationHours = null },
+                    )
+                    OutboxChoiceChip(
+                        label = "24h",
+                        selected = expirationHours == 24,
+                        onClick = { expirationHours = 24 },
+                    )
+                    OutboxChoiceChip(
+                        label = "7 days",
+                        selected = expirationHours == 168,
+                        onClick = { expirationHours = 168 },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (canQueue) BonyColors.Accent else BonyColors.SurfaceAlt)
+                    .appBorder(1.dp, if (canQueue) BonyColors.Accent else BonyColors.Rule)
+                    .clickable(enabled = canQueue, onClick = submitQueue)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "QUEUE FOR SEND WHEN CONNECTED",
+                    style = BonyType.button.copy(
+                        color = if (canQueue) BonyColors.Bg else BonyColors.TextMute,
+                    ),
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun OutboxChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = BonyType.caption.copy(
+            color = if (selected) BonyColors.Bg else BonyColors.TextDim,
+        ),
+        modifier = Modifier
+            .background(if (selected) BonyColors.Accent else BonyColors.SurfaceAlt)
+            .appBorder(1.dp, if (selected) BonyColors.Accent else BonyColors.Rule)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+    )
 }

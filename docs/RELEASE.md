@@ -35,10 +35,10 @@ Zapstore's default catalog runs an indexer that follows public release sources,
 GitHub among them ([zapstore.dev/help/security](https://zapstore.dev/help/security)).
 So the flow is:
 
-1. Publish a GitHub release on <https://github.com/toddsmith456/Tpost> with **one**
+1. Publish a GitHub release on <https://github.com/toddsmith456/T-Post> with **one**
    asset: `T-Post-<version>-direct-arm64-v8a-release.apk` (the 64-bit ARM build —
    that is the only architecture the catalog accepts today). v0.8.4 is already done:
-   <https://github.com/toddsmith456/Tpost/releases/tag/v0.8.4>.
+   <https://github.com/toddsmith456/T-Post/releases/tag/v0.8.4>.
 2. That is it. The indexer reads the release, fetches the APK, and publishes the
    version under T-Post's listing, shown as developed by the profile that holds the
    claim. A few minutes to an hour later it appears in the app and on the site.
@@ -61,7 +61,7 @@ with no wizard, no local keystore and no hotbox:
 
 - the **release certificate and key** come from repository secrets, are written to
   `$RUNNER_TEMP`, and are checked against the pinned certificate SHA-256
-  `14ec182b…e930b5` before anything is signed;
+  `7b6945b7…7474f7` before anything is signed;
 - `scripts/zapstore-publish/main.go` (a small program over the zsp v2 Go library,
   shared with T-Bone) fetches the arm64 APK from the newest GitHub release and
   passes a proof signer built from that certificate+key, so the **NIP-C1 claim is
@@ -124,7 +124,7 @@ prints `listed`, `proof.owner` and the published version code. Always check it:
 `zsp` exits 0 even when it published nothing.
 
 `zapstore.yaml` must keep `repository` — without it the listing shows no source. It
-points at <https://github.com/toddsmith456/Tpost>, the GitHub mirror of the Nostr
+points at <https://github.com/toddsmith456/T-Post>, the GitHub mirror of the Nostr
 repository (ngit `relay.ngit.dev/T-Post`); the GitHub URL is what Zapstore can verify
 over plain HTTPS and what a reader can open without a Nostr client. Renew the claim before it expires by running the wizard
 again; no pipeline can do that step. Background and troubleshooting:

@@ -31,7 +31,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEFAULT_EXPECTED_CERT="14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5"
+DEFAULT_EXPECTED_CERT="7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-$DEFAULT_EXPECTED_CERT}"
 # The T-Post profile: the repository owner, and the only key that may claim this app.
 # A listing published from any other key is the wrong listing even when it verifies —

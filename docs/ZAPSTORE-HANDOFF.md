@@ -9,7 +9,7 @@ Every command below is literal. If a prompt isn't listed, it means you won't see
 by your Nostr key. I hold neither, and I shouldn't.
 
 The code now lives in two places that agree: the Nostr repository (`nostr` remote) and
-its GitHub mirror <https://github.com/toddsmith456/Tpost> (`github` remote), which is
+its GitHub mirror <https://github.com/toddsmith456/T-Post> (`github` remote), which is
 what `zapstore.yaml` names as the source.
 
 Current status: nothing is on Zapstore (`zsp check` → `listed: false`, page 404).
@@ -46,7 +46,7 @@ level of the workspace unless a path is shown.
 
 | File | Path | SHA-256 (check after download) |
 |---|---|---|
-| The APK | no longer needed from here — it is the asset on the [v0.8.4 release](https://github.com/toddsmith456/Tpost/releases/tag/v0.8.4) (`fde80d2f…`), or `T-Post/dist/zapstore/…` in this workspace | `fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c` |
+| The APK | no longer needed from here — it is the asset on the [v0.8.4 release](https://github.com/toddsmith456/T-Post/releases/tag/v0.8.4) (`fde80d2f…`), or `T-Post/dist/zapstore/…` in this workspace | `fde80d2fcb203f0b3f7f35459d96aa010216bc35e2ec69c59d097e7069a94e5c` |
 | The keystore | `tpost-release.jks` | `74843ba4eb48e8165e50dc2cbf22f5562b162cd592200d68c6085060f8398dfa` |
 | The passwords | `tpost-release-keystore-info.txt` | `462464c3e55b78a6f7baa2d492399c96900971be13dd872d247b552170a68006` |
 | The public cert | `tpost-release-cert.pem` | `204c78e89da4328868a608bf501e6923eccfa872583ba6d8aefd0c3811459d73` |
@@ -112,7 +112,7 @@ You need a copy of `nostr/main` at commit `fb112f3` or later, because `zapstore.
 lives in it and `zsp` reads it from the current directory.
 
 ```bash
-git clone https://github.com/toddsmith456/Tpost   # or use your existing clone
+git clone https://github.com/toddsmith456/T-Post   # or use your existing clone
 cd T-Post
 git log --oneline -1      # want f3ba466 or newer
 mkdir -p ~/zapstore-keys && mv ~/Downloads/tpost-release.jks ~/zapstore-keys/
@@ -141,7 +141,7 @@ What you see, and exactly what to do:
 | # | Prompt | Your action |
 |---|---|---|
 | 1 | **Where is your APK?** | press **Enter** — `zapstore.yaml` now has no `release_source`, so zsp reads the newest GitHub release by itself. (A local path works too.) |
-| 2 | *"Checking the repository https://github.com/toddsmith456/Tpost…"* | nothing to do — this is a plain HTTPS remote and it passes. If you instead see a warning plus **Keep this repository?**, answer **Yes**. |
+| 2 | *"Checking the repository https://github.com/toddsmith456/T-Post…"* | nothing to do — this is a plain HTTPS remote and it passes. If you instead see a warning plus **Keep this repository?**, answer **Yes**. |
 | 3 | ~~"Where should the listing text come from?"~~ | not shown — `metadata_sources: []` in `zapstore.yaml` means "the file is the metadata". |
 | 4 | *"Checking whether T-Post is on Zapstore…"* → `not listed` | nothing to do. |
 | 5 | **Nostr signer** (two options) | pick **"Paste a bunker:// URL (recommended)"** |
@@ -199,7 +199,7 @@ git diff zapstore.yaml     # should show only the release_source line you edited
 ## Step 9 — every release after this
 
 Preferred, and nothing to run: attach the arm64-v8a APK to a GitHub release. The
-Zapstore indexer follows <https://github.com/toddsmith456/Tpost> and publishes it
+Zapstore indexer follows <https://github.com/toddsmith456/T-Post> and publishes it
 under your listing.
 
 If you want the release pushed the moment it is published, `.github/workflows/zapstore.yml`
@@ -239,6 +239,6 @@ a calendar with a 30-day reminder.
 - **No `nsec` anywhere.** The wizard only takes a bunker URL. Having the key in Amber
   and the keystore in a password manager means neither half can leak on its own.
 - **The `repository:` line stays in `zapstore.yaml`.**
-  `https://github.com/toddsmith456/Tpost` is the source the app page shows; deleting
+  `https://github.com/toddsmith456/T-Post` is the source the app page shows; deleting
   it brings back the "no source" defect. Development stays on Nostr (ngit); GitHub is
   the mirror readers and Zapstore both look at.

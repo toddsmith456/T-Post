@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Article
@@ -112,6 +113,31 @@ fun FileGlyph(
                 )
             }
         }
+    }
+}
+
+/**
+ * Explorer-style folder tile icon used in both the grid and the list view.
+ */
+@Composable
+fun FolderGlyph(
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier,
+) {
+    val shape = appCornerShape(MaterialTheme.shapes.small)
+    Box(
+        modifier = modifier
+            .size(size)
+            .background(BonyColors.SurfaceAlt, shape)
+            .background(BonyColors.AccentBg, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Folder,
+            contentDescription = "folder",
+            tint = BonyColors.Accent,
+            modifier = Modifier.size(size * 0.54f),
+        )
     }
 }
 

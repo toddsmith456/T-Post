@@ -116,14 +116,14 @@ class BlossomLibrary @Inject constructor(
         folderDao.rename(folderId, name)
     }
 
-    /** Deletes a folder; its files return to "all files" (nothing is removed). */
+    /** Deletes a folder; its files return to the main media folder (nothing is removed). */
     suspend fun deleteFolder(folderId: Long) = withContext(Dispatchers.IO) {
         dao.unassignFolder(folderId)
         folderDao.deleteById(folderId)
         Timber.i("blossom library: deleted media folder %d", folderId)
     }
 
-    /** Files the given index rows into [folderId] (null = "all files" / unfiled). */
+    /** Files the given index rows into [folderId] (null = root / unfiled). */
     suspend fun moveBlobs(blobIds: List<Long>, folderId: Long?) {
         if (blobIds.isEmpty()) return
         withContext(Dispatchers.IO) { dao.setFolder(blobIds, folderId) }
@@ -132,7 +132,7 @@ class BlossomLibrary @Inject constructor(
     /**
      * Copies the given index rows into [folderId] — a second row for the same
      * URL, so the file appears in both places. Rows already in the target
-     * folder are skipped; the Blossom server is never contacted.
+     * folder (including by URL) are skipped; the Blossom server is never contacted.
      * @return number of rows actually created.
      */
     suspend fun copyBlobsToFolder(blobIds: List<Long>, folderId: Long?): Int = withContext(Dispatchers.IO) {
@@ -141,6 +141,12 @@ class BlossomLibrary @Inject constructor(
         var created = 0
         for (row in rows) {
             if (row.folderId == folderId) continue
+            val alreadyPresent = if (folderId == null) {
+                dao.countUrlAtRoot(row.accountPubkey, row.url) > 0
+            } else {
+                dao.countUrlInFolder(row.accountPubkey, row.url, folderId) > 0
+            }
+            if (alreadyPresent) continue
             dao.insert(
                 row.copy(
                     id = 0,

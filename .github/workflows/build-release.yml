@@ -42,7 +42,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: ''
+          packages: platforms;android-34 build-tools;34.0.0 platform-tools
 
       - name: Require and decode release signing key
         id: keystore
@@ -77,7 +77,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 || '14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5' }}
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 || '7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7' }}
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: |
           set -euo pipefail
@@ -107,12 +107,8 @@ jobs:
             echo "- Signed with the T-Post **release key** (v1 + v2 + v3 verified, GrapheneOS-ready)."
             echo "- Privacy: no Google services, no tracking, no Play dependency info block — enforced by CI privacy gate."
             echo ""
-            echo "### Android Build Matrix"
-            echo "- \`T-Post-${VERSION_NAME}-direct-universal-release.apk\` — universal APK (all ABIs, unobfuscated)."
+            echo "### Android Release Asset"
             echo "- \`T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk\` — modern 64-bit ARM phones (Obtainium / Zapstore default)."
-            echo "- \`T-Post-${VERSION_NAME}-direct-armeabi-v7a-release.apk\` — legacy 32-bit ARM devices."
-            echo "- \`T-Post-${VERSION_NAME}-direct-x86_64-release.apk\` & \`x86\` — Waydroid, ChromeOS, emulators."
-            echo "- \`T-Post-${VERSION_NAME}-direct-universal-slim-release.apk\` — R8-minified smaller APK."
             echo "- \`SHA256SUMS.txt\` — verify with \`sha256sum -c SHA256SUMS.txt\`."
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"

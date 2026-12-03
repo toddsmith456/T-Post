@@ -2,12 +2,13 @@ package social.tbone.ui.media.gallery
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,18 +26,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -118,6 +120,11 @@ fun MediaGalleryScreen(
     var folderPickerTarget by remember { mutableStateOf<Pair<BlossomBlobEntity, FolderPickMode>?>(null) }
     val videoQuality = LocalVideoQuality.current
 
+    // System back inside an open folder returns to the main media root.
+    BackHandler(enabled = state.currentFolderId != null) {
+        viewModel.selectFolder(null)
+    }
+
     // Sharing a link to T-Post automatically opens this tab and launches
     // "Download linked media" with the shared URL pre-filled and probed.
     LaunchedEffect(pendingSharedUrl) {
@@ -165,30 +172,46 @@ fun MediaGalleryScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             MediaTopBar(
                 state = state,
+                onBackToRoot = { viewModel.selectFolder(null) },
+                onNewFolder = { folderNameDialogMode = FolderNameDialogMode.Create },
                 onToggleDirection = viewModel::toggleDirection,
                 onPickSort = viewModel::setSort,
                 onToggleLayout = viewModel::setLayoutFromToggle,
             )
-            MediaFolderBar(
-                state = state,
-                onSelectFolder = viewModel::selectFolder,
-                onNewFolder = { folderNameDialogMode = FolderNameDialogMode.Create },
-                onFolderActions = { folderActionsTarget = it },
-            )
             LibrarySummary(state = state)
+
+            val visibleFolders = if (state.currentFolderId == null) state.folders else emptyList()
 
             Box(modifier = Modifier.weight(1f)) {
                 when {
                     state.isEmpty -> EmptyLibrary(
                         onUpload = { showUploadPanel = true },
+                        onNewFolder = if (state.currentFolderId == null) {
+                            { folderNameDialogMode = FolderNameDialogMode.Create }
+                        } else {
+                            null
+                        },
+                        onBackToRoot = if (state.currentFolderId != null) {
+                            { viewModel.selectFolder(null) }
+                        } else {
+                            null
+                        },
                         folderEmpty = state.isCurrentFolderEmpty,
                         folderName = state.currentFolder?.name,
                     )
 
                     state.layout == MediaLayout.GRID -> MediaGrid(
+                        folders = visibleFolders,
+                        allFiles = state.files,
                         files = state.visibleFiles,
                         thumbnails = thumbnails,
                         thumbnailFailed = thumbnailFailed,
+                        onOpenFolder = { folder -> viewModel.selectFolder(folder.id) },
+                        onRenameFolder = { folder ->
+                            folderNameDialogMode = FolderNameDialogMode.Rename(folder.id, folder.name)
+                        },
+                        onDeleteFolder = { folder -> folderDeleteTarget = folder },
+                        onFolderLongClick = { folder -> folderActionsTarget = folder },
                         onRequestThumbnail = viewModel::requestThumbnail,
                         onOpenBlob = onOpenBlob,
                         onCopyLink = viewModel::copyLink,
@@ -202,9 +225,17 @@ fun MediaGalleryScreen(
                     )
 
                     else -> MediaList(
+                        folders = visibleFolders,
+                        allFiles = state.files,
                         files = state.visibleFiles,
                         thumbnails = thumbnails,
                         thumbnailFailed = thumbnailFailed,
+                        onOpenFolder = { folder -> viewModel.selectFolder(folder.id) },
+                        onRenameFolder = { folder ->
+                            folderNameDialogMode = FolderNameDialogMode.Rename(folder.id, folder.name)
+                        },
+                        onDeleteFolder = { folder -> folderDeleteTarget = folder },
+                        onFolderLongClick = { folder -> folderActionsTarget = folder },
                         onRequestThumbnail = viewModel::requestThumbnail,
                         onOpenBlob = onOpenBlob,
                         onCopyLink = viewModel::copyLink,
@@ -267,6 +298,14 @@ fun MediaGalleryScreen(
             onAddBlossomLink = {
                 showUploadPanel = false
                 showAddLinkDialog = true
+            },
+            onCreateFolder = if (state.currentFolderId == null) {
+                {
+                    showUploadPanel = false
+                    folderNameDialogMode = FolderNameDialogMode.Create
+                }
+            } else {
+                null
             },
             onManageServers = {
                 showUploadPanel = false
@@ -404,11 +443,14 @@ fun MediaGalleryScreen(
 @Composable
 private fun MediaTopBar(
     state: MediaUiState,
+    onBackToRoot: () -> Unit,
+    onNewFolder: () -> Unit,
     onToggleDirection: () -> Unit,
     onPickSort: (MediaSort) -> Unit,
     onToggleLayout: () -> Unit,
 ) {
     var sortMenu by remember { mutableStateOf(false) }
+    val openFolder = state.currentFolder
 
     Column(modifier = Modifier.statusBarsPadding()) {
         Row(
@@ -417,11 +459,51 @@ private fun MediaTopBar(
                 .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "media",
-                style = BonyType.title.copy(color = BonyColors.Text),
-            )
-            Spacer(Modifier.weight(1f))
+            if (openFolder != null) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onBackToRoot() }
+                        .padding(end = 8.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "back to media",
+                        tint = BonyColors.Text,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = openFolder.name,
+                        style = BonyType.title.copy(color = BonyColors.Text),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    text = "media",
+                    style = BonyType.title.copy(color = BonyColors.Text),
+                    modifier = Modifier.weight(1f),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .appBorder(1.dp, BonyColors.Rule)
+                        .clickable { onNewFolder() }
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CreateNewFolder,
+                        contentDescription = "new folder",
+                        tint = BonyColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                Spacer(Modifier.width(6.dp))
+            }
 
             // Sort key + direction, as one control (like a file manager column header).
             Box {
@@ -480,7 +562,7 @@ private fun MediaTopBar(
                     imageVector = if (state.layout == MediaLayout.GRID) {
                         Icons.Outlined.GridView
                     } else {
-                        Icons.Outlined.ViewList
+                        Icons.AutoMirrored.Outlined.ViewList
                     },
                     contentDescription = "switch layout",
                     tint = BonyColors.TextDim,
@@ -502,9 +584,20 @@ private fun LibrarySummary(state: MediaUiState) {
     ) {
         val files = state.visibleFiles.size
         val summary = buildString {
-            state.currentFolder?.let { append("in \"${it.name}\" · ") }
+            if (state.currentFolder != null) {
+                append("in folder · ")
+            } else if (state.folders.isNotEmpty()) {
+                append(if (state.folders.size == 1) "1 folder" else "${state.folders.size} folders")
+                append(" · ")
+            }
             if (files == 0) {
-                append("no files")
+                append(
+                    when {
+                        state.currentFolder != null -> "empty"
+                        state.folders.isNotEmpty() -> "no root files"
+                        else -> "no files"
+                    },
+                )
             } else {
                 append(if (files == 1) "1 file" else "$files files")
                 append(" · ")
@@ -527,13 +620,45 @@ private fun LibrarySummary(state: MediaUiState) {
     }
 }
 
+@Composable
+private fun ExplorerSectionHeader(
+    label: String,
+    showRule: Boolean = false,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (showRule) 6.dp else 0.dp, bottom = 2.dp),
+    ) {
+        if (showRule) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(BonyColors.Rule),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(
+            text = label,
+            style = BonyType.caption.copy(color = BonyColors.TextMute),
+        )
+    }
+}
+
 // ── Content: grid ────────────────────────────────────────────────────────────
 
 @Composable
 private fun MediaGrid(
+    folders: List<MediaFolderEntity>,
+    allFiles: List<BlossomBlobEntity>,
     files: List<BlossomBlobEntity>,
     thumbnails: Map<Long, File>,
     thumbnailFailed: Set<Long>,
+    onOpenFolder: (MediaFolderEntity) -> Unit,
+    onRenameFolder: (MediaFolderEntity) -> Unit,
+    onDeleteFolder: (MediaFolderEntity) -> Unit,
+    onFolderLongClick: (MediaFolderEntity) -> Unit,
     onRequestThumbnail: (BlossomBlobEntity) -> Unit,
     onOpenBlob: (BlossomBlobEntity) -> Unit,
     onCopyLink: (BlossomBlobEntity) -> Unit,
@@ -552,7 +677,32 @@ private fun MediaGrid(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        items(files, key = { it.id }) { blob ->
+        if (folders.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "hdr_folders") {
+                ExplorerSectionHeader("folders")
+            }
+            items(folders, key = { "folder_${it.id}" }) { folder ->
+                val folderFiles = remember(allFiles, folder.id) {
+                    allFiles.filter { it.folderId == folder.id }
+                }
+                FolderGridTile(
+                    folder = folder,
+                    fileCount = folderFiles.size,
+                    totalBytes = folderFiles.sumOf { it.size },
+                    onOpen = { onOpenFolder(folder) },
+                    onRename = { onRenameFolder(folder) },
+                    onDelete = { onDeleteFolder(folder) },
+                    onLongClick = { onFolderLongClick(folder) },
+                )
+            }
+            if (files.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "hdr_files") {
+                    ExplorerSectionHeader("files", showRule = true)
+                }
+            }
+        }
+
+        items(files, key = { "file_${it.id}" }) { blob ->
             GridTile(
                 blob = blob,
                 thumbnails = thumbnails,
@@ -567,6 +717,84 @@ private fun MediaGrid(
                 onCopyToFolder = { onCopyToFolder(blob) },
                 onDelete = { onDelete(blob) },
                 onForget = { onForget(blob) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderGridTile(
+    folder: MediaFolderEntity,
+    fileCount: Int,
+    totalBytes: Long,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val shape = appCornerShape(MaterialTheme.shapes.small)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .appBorder(1.dp, BonyColors.RuleStrong)
+            .background(BonyColors.Surface)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(BonyColors.SurfaceAlt),
+                contentAlignment = Alignment.Center,
+            ) {
+                FolderGlyph(size = 64.dp)
+            }
+
+            Text(
+                text = "FOLDER",
+                style = BonyType.caption.copy(color = BonyColors.Accent),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .background(BonyColors.Bg.copy(alpha = 0.78f), shape)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+
+            FolderOverflowMenu(
+                onOpen = onOpen,
+                onRename = onRename,
+                onDelete = onDelete,
+                modifier = Modifier.align(Alignment.TopEnd),
+                onScrim = true,
+            )
+        }
+        Column(modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)) {
+            Text(
+                text = folder.name,
+                style = BonyType.meta.copy(color = BonyColors.Text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = buildString {
+                append(
+                    when (fileCount) {
+                        0 -> "empty"
+                        1 -> "1 file"
+                        else -> "$fileCount files"
+                    },
+                )
+                if (totalBytes > 0L) {
+                    append(" · ")
+                    append(MediaFormat.bytes(totalBytes))
+                }
+            }
+            Text(
+                text = meta,
+                style = BonyType.metaDim.copy(color = BonyColors.TextMute),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -654,9 +882,15 @@ private fun GridTile(
 
 @Composable
 private fun MediaList(
+    folders: List<MediaFolderEntity>,
+    allFiles: List<BlossomBlobEntity>,
     files: List<BlossomBlobEntity>,
     thumbnails: Map<Long, File>,
     thumbnailFailed: Set<Long>,
+    onOpenFolder: (MediaFolderEntity) -> Unit,
+    onRenameFolder: (MediaFolderEntity) -> Unit,
+    onDeleteFolder: (MediaFolderEntity) -> Unit,
+    onFolderLongClick: (MediaFolderEntity) -> Unit,
     onRequestThumbnail: (BlossomBlobEntity) -> Unit,
     onOpenBlob: (BlossomBlobEntity) -> Unit,
     onCopyLink: (BlossomBlobEntity) -> Unit,
@@ -673,7 +907,32 @@ private fun MediaList(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        items(files, key = { it.id }) { blob ->
+        if (folders.isNotEmpty()) {
+            item(key = "hdr_folders") {
+                ExplorerSectionHeader("folders")
+            }
+            items(folders, key = { "folder_${it.id}" }) { folder ->
+                val folderFiles = remember(allFiles, folder.id) {
+                    allFiles.filter { it.folderId == folder.id }
+                }
+                FolderListRow(
+                    folder = folder,
+                    fileCount = folderFiles.size,
+                    totalBytes = folderFiles.sumOf { it.size },
+                    onOpen = { onOpenFolder(folder) },
+                    onRename = { onRenameFolder(folder) },
+                    onDelete = { onDeleteFolder(folder) },
+                    onLongClick = { onFolderLongClick(folder) },
+                )
+            }
+            if (files.isNotEmpty()) {
+                item(key = "hdr_files") {
+                    ExplorerSectionHeader("files", showRule = true)
+                }
+            }
+        }
+
+        items(files, key = { "file_${it.id}" }) { blob ->
             ListRow(
                 blob = blob,
                 thumbnails = thumbnails,
@@ -689,6 +948,104 @@ private fun MediaList(
                 onDelete = { onDelete(blob) },
                 onForget = { onForget(blob) },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderListRow(
+    folder: MediaFolderEntity,
+    fileCount: Int,
+    totalBytes: Long,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .appBorder(1.dp, BonyColors.RuleStrong)
+            .background(BonyColors.Surface)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
+            .padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FolderGlyph(size = 42.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = folder.name,
+                style = BonyType.meta.copy(color = BonyColors.Text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            val subtitle = buildString {
+                append("folder · ")
+                append(
+                    when (fileCount) {
+                        0 -> "empty"
+                        1 -> "1 file"
+                        else -> "$fileCount files"
+                    },
+                )
+                if (totalBytes > 0L) {
+                    append(" · ")
+                    append(MediaFormat.bytes(totalBytes))
+                }
+            }
+            Text(
+                text = subtitle,
+                style = BonyType.metaDim.copy(color = BonyColors.TextMute),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        FolderOverflowMenu(
+            onOpen = onOpen,
+            onRename = onRename,
+            onDelete = onDelete,
+        )
+    }
+}
+
+@Composable
+private fun FolderOverflowMenu(
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    onScrim: Boolean = false,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .then(
+                    if (onScrim) {
+                        Modifier
+                            .padding(6.dp)
+                            .background(BonyColors.Bg.copy(alpha = 0.72f), CircleShape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable { expanded = true }
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = "folder actions",
+                tint = BonyColors.TextDim,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            FileMenuItem("open folder") { expanded = false; onOpen() }
+            FileMenuItem("rename folder") { expanded = false; onRename() }
+            FileMenuItem("delete folder", danger = true) { expanded = false; onDelete() }
         }
     }
 }
@@ -860,6 +1217,8 @@ private fun FileMenuItem(
 @Composable
 private fun EmptyLibrary(
     onUpload: () -> Unit,
+    onNewFolder: (() -> Unit)? = null,
+    onBackToRoot: (() -> Unit)? = null,
     folderEmpty: Boolean = false,
     folderName: String? = null,
 ) {
@@ -891,14 +1250,36 @@ private fun EmptyLibrary(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Spacer(Modifier.height(18.dp))
-        Text(
-            text = "UPLOAD A FILE",
-            style = BonyType.tag.copy(color = BonyColors.Accent),
-            modifier = Modifier
-                .appBorder(1.dp, BonyColors.AccentDim)
-                .clickable { onUpload() }
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "UPLOAD A FILE",
+                style = BonyType.tag.copy(color = BonyColors.Accent),
+                modifier = Modifier
+                    .appBorder(1.dp, BonyColors.AccentDim)
+                    .clickable { onUpload() }
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+            if (onNewFolder != null) {
+                Text(
+                    text = "NEW FOLDER",
+                    style = BonyType.tag.copy(color = BonyColors.TextDim),
+                    modifier = Modifier
+                        .appBorder(1.dp, BonyColors.RuleStrong)
+                        .clickable { onNewFolder() }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                )
+            }
+            if (onBackToRoot != null) {
+                Text(
+                    text = "BACK TO MEDIA",
+                    style = BonyType.tag.copy(color = BonyColors.TextDim),
+                    modifier = Modifier
+                        .appBorder(1.dp, BonyColors.RuleStrong)
+                        .clickable { onBackToRoot() }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                )
+            }
+        }
     }
 }
 
@@ -1140,90 +1521,7 @@ private sealed interface FolderNameDialogMode {
     data class Rename(val id: Long, val current: String) : FolderNameDialogMode
 }
 
-/**
- * The folder bar under the top bar: "all files", one chip per folder, and a
- * "new" chip. Long-press a folder chip for rename/delete.
- */
-@Composable
-private fun MediaFolderBar(
-    state: MediaUiState,
-    onSelectFolder: (Long?) -> Unit,
-    onNewFolder: () -> Unit,
-    onFolderActions: (MediaFolderEntity) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FolderChip(
-            label = "all files",
-            selected = state.currentFolderId == null,
-            onClick = { onSelectFolder(null) },
-        )
-        state.folders.forEach { folder ->
-            FolderChip(
-                label = folder.name,
-                selected = state.currentFolderId == folder.id,
-                onClick = { onSelectFolder(folder.id) },
-                onLongClick = { onFolderActions(folder) },
-            )
-        }
-        Row(
-            modifier = Modifier
-                .appBorder(1.dp, BonyColors.AccentDim)
-                .clip(CircleShape)
-                .clickable { onNewFolder() }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Add,
-                contentDescription = "new folder",
-                tint = BonyColors.Accent,
-                modifier = Modifier.size(13.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text("new", style = BonyType.caption.copy(color = BonyColors.Accent))
-        }
-    }
-}
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun FolderChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-) {
-    val background = if (selected) BonyColors.Accent else BonyColors.SurfaceAlt
-    val foreground = if (selected) BonyColors.Bg else BonyColors.TextDim
-    val border = if (selected) BonyColors.Accent else BonyColors.Rule
-    val modifier = if (onLongClick != null) {
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-    } else {
-        Modifier.clickable(onClick = onClick)
-    }
-    Box(
-        modifier = modifier
-            .appBorder(1.dp, border)
-            .background(background, CircleShape)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    ) {
-        Text(
-            text = label,
-            style = BonyType.caption.copy(color = foreground),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** Rename/delete sheet for a long-pressed folder chip. */
+/** Rename/delete sheet for a long-pressed folder tile or row. */
 @Composable
 private fun FolderActionsDialog(
     folderName: String,
@@ -1255,7 +1553,7 @@ private fun FolderActionsDialog(
                         .padding(vertical = 9.dp, horizontal = 6.dp),
                 )
                 Text(
-                    text = "deleting a folder never deletes files — they return to all files.",
+                    text = "deleting a folder never deletes files — they return to media root.",
                     style = BonyType.caption.copy(color = BonyColors.TextMute),
                     modifier = Modifier.padding(start = 6.dp, top = 4.dp, end = 6.dp),
                 )
@@ -1322,8 +1620,8 @@ private fun FolderDeleteDialog(
         title = { Text("delete folder?", style = BonyType.body.copy(color = BonyColors.Text)) },
         text = {
             Text(
-                text = "\"${folder.name}\" will be removed. Files inside go back under " +
-                    "all files — nothing is deleted from your Blossom servers.",
+                text = "\"${folder.name}\" will be removed. Files inside return to the main " +
+                    "media root — nothing is deleted from your Blossom servers.",
                 style = BonyType.meta.copy(color = BonyColors.TextMute),
             )
         },
@@ -1378,7 +1676,7 @@ private fun FolderPickerDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 PickerRow(
-                    label = "all files (not filed)",
+                    label = "media (root / unfiled)",
                     selected = blob.folderId == null,
                     enabled = blob.folderId != null,
                     onClick = { onPick(null) },

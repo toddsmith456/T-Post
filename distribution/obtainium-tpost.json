@@ -17,5 +17,5 @@
     "matchGroupToUse": "1"
   },
   "overrideSource": null,
-  "notes": "Import into Obtainium (Settings -> Import/Export -> Import JSON) or point URL at your GitHub mirror release page. Release signing cert SHA-256: 14ec182b25149192ac2f20c7d76979a4f8ba94052ea14da798585aacc6e930b5"
+  "notes": "Import into Obtainium (Settings -> Import/Export -> Import JSON) or point URL at your GitHub mirror release page. Release signing cert SHA-256: 7b6945b78f744b976026fe9a680e39aa0d92a68fc41d06ca3a512f79974474f7"
 }

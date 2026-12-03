@@ -66,7 +66,7 @@ data class MediaUiState(
     val layout: MediaLayout = MediaLayout.GRID,
     /** The active account's media folders (local organising layer). */
     val folders: List<MediaFolderEntity> = emptyList(),
-    /** Folder currently open; null = "all files". */
+    /** Folder currently open; null = main media root. */
     val currentFolderId: Long? = null,
     /** Enabled Blossom servers (the upload target list). */
     val servers: List<String> = emptyList(),
@@ -85,18 +85,27 @@ data class MediaUiState(
     val message: String? = null,
     val messageIsError: Boolean = false,
 ) {
-    /** Files in the folder currently open (or everything when "all files"). */
+    /**
+     * Files shown in the current directory: at root (`currentFolderId == null`),
+     * unfiled files appear beneath the folder list; inside a folder, only files
+     * belonging to that folder appear.
+     */
     val visibleFiles: List<BlossomBlobEntity>
-        get() = if (currentFolderId == null) files else files.filter { it.folderId == currentFolderId }
+        get() = if (currentFolderId == null) {
+            files.filter { it.folderId == null }
+        } else {
+            files.filter { it.folderId == currentFolderId }
+        }
 
     val currentFolder: MediaFolderEntity?
         get() = folders.firstOrNull { it.id == currentFolderId }
 
     val totalBytes: Long get() = visibleFiles.sumOf { it.size }
     val serverCount: Int get() = visibleFiles.map { it.server }.distinct().size
-    val isEmpty: Boolean get() = visibleFiles.isEmpty()
+    val isEmpty: Boolean
+        get() = visibleFiles.isEmpty() && (currentFolderId != null || folders.isEmpty())
     /** True when a folder is open but holds no files. */
-    val isCurrentFolderEmpty: Boolean get() = isEmpty && currentFolderId != null
+    val isCurrentFolderEmpty: Boolean get() = visibleFiles.isEmpty() && currentFolderId != null
 }
 
 /**
@@ -598,20 +607,24 @@ class MediaGalleryViewModel @Inject constructor(
 
     // ── Folders ──────────────────────────────────────────────────────────────
 
-    /** Opens a folder, or null for "all files". */
+    /** Opens a folder, or null for the main media root. */
     fun selectFolder(folderId: Long?) {
         if (_uiState.value.currentFolderId == folderId) return
         _uiState.update { it.copy(currentFolderId = folderId, message = null) }
     }
 
-    /** Creates a folder and opens it. */
-    fun createFolder(rawName: String, onCreated: (Long) -> Unit = {}) {
+    /** Creates a folder; stays in the current view unless [openAfterCreate] is true. */
+    fun createFolder(
+        rawName: String,
+        openAfterCreate: Boolean = false,
+        onCreated: (Long) -> Unit = {},
+    ) {
         viewModelScope.launch {
             runCatching { library.createFolder(rawName) }
                 .onSuccess { id ->
                     _uiState.update {
                         it.copy(
-                            currentFolderId = id,
+                            currentFolderId = if (openAfterCreate) id else it.currentFolderId,
                             message = "folder \"${rawName.trim().take(64)}\" created",
                             messageIsError = false,
                         )
@@ -641,7 +654,7 @@ class MediaGalleryViewModel @Inject constructor(
         }
     }
 
-    /** Deletes a folder; its files return to "all files". Nothing is removed from servers. */
+    /** Deletes a folder; its files return to root. Nothing is removed from servers. */
     fun deleteFolder(folderId: Long) {
         viewModelScope.launch {
             val name = _uiState.value.folders.firstOrNull { it.id == folderId }?.name
@@ -650,7 +663,7 @@ class MediaGalleryViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             currentFolderId = if (it.currentFolderId == folderId) null else it.currentFolderId,
-                            message = "folder \"${name ?: ""}\" deleted · its files are back under all files",
+                            message = "folder \"${name ?: ""}\" deleted · its files are back in media root",
                             messageIsError = false,
                         )
                     }
@@ -663,7 +676,7 @@ class MediaGalleryViewModel @Inject constructor(
         }
     }
 
-    /** Moves a file into [folderId] (null = "all files", unfiled). */
+    /** Moves a file into [folderId] (null = main media root, unfiled). */
     fun moveBlobToFolder(blob: BlossomBlobEntity, folderId: Long?) {
         if (blob.folderId == folderId) {
             _uiState.update { it.copy(message = "already there", messageIsError = false) }
@@ -713,7 +726,7 @@ class MediaGalleryViewModel @Inject constructor(
     }
 
     private fun folderLabel(folderId: Long?): String {
-        if (folderId == null) return "all files"
+        if (folderId == null) return "media (root)"
         return _uiState.value.folders.firstOrNull { it.id == folderId }?.name ?: "folder"
     }
 

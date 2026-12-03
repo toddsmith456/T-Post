@@ -29,7 +29,13 @@ interface BlossomBlobDao {
     @Query("SELECT * FROM blossom_blobs WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<BlossomBlobEntity>
 
-    /** Files a set of index rows into [folderId] (null = not filed / "all files"). */
+    @Query("SELECT COUNT(*) FROM blossom_blobs WHERE accountPubkey = :pubkey AND url = :url AND folderId IS NULL")
+    suspend fun countUrlAtRoot(pubkey: String, url: String): Int
+
+    @Query("SELECT COUNT(*) FROM blossom_blobs WHERE accountPubkey = :pubkey AND url = :url AND folderId = :folderId")
+    suspend fun countUrlInFolder(pubkey: String, url: String, folderId: Long): Int
+
+    /** Files a set of index rows into [folderId] (null = not filed / root). */
     @Query("UPDATE blossom_blobs SET folderId = :folderId WHERE id IN (:ids)")
     suspend fun setFolder(ids: List<Long>, folderId: Long?)
 

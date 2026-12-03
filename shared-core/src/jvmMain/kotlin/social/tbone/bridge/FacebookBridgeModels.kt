@@ -76,6 +76,28 @@ enum class BridgePlatform(
         inputPlaceholder = "e.g. durov or t.me/durov",
         pinnedCommentLabel = "Bridge pinned channel follow-ups when available",
         sourceLinkLabel = "Append Telegram post link to bridged notes",
+    ),
+
+    /**
+     * FUTO Harbor — the distributed social network built on the Polycentric
+     * Protocol. A Harbor identity lives on one or more user-chosen servers;
+     * posts are signed protobuf events in append-only collections. The bridge
+     * reads the identity's feed over gRPC (`FeedsService.GetIdentityFeed`) and
+     * its profile over `ProfileService.GetProfile`.
+     *
+     * Canonical URL form is `"<server-url>|<64-hex identity key>"` — the pipe
+     * keeps one identity per server unique in the bridges table while the
+     * server part stays a plain https URL for the gRPC calls.
+     */
+    HARBOR(
+        id = "HARBOR",
+        displayName = "Harbor",
+        shortTag = "HRBR",
+        handlePrefix = "harbor/",
+        inputLabel = "Harbor server URL",
+        inputPlaceholder = "e.g. https://harbor.example.com — plus your 64-hex identity key",
+        pinnedCommentLabel = "Not used — Harbor exposes no pinned comments",
+        sourceLinkLabel = "Append Harbor post link to bridged notes (when the server exposes one)",
     );
 
     /** True for platforms that still mirror as long-form NIP-23 articles. */
@@ -108,6 +130,41 @@ enum class BridgePlatform(
             isRetired(raw) -> "Mastodon (retired)"
             else -> fromIdOrNull(raw)?.displayName ?: raw?.takeIf { it.isNotBlank() } ?: "Unknown"
         }
+    }
+}
+
+/**
+ * How a bridged post is timestamped on Nostr.
+ *
+ * - [BRIDGED_TIME] (the default): the event carries the time T-Post bridged it
+ *   — when the note was actually created and signed. Relays always accept it,
+ *   and the chronological order on Nostr reflects the bridge, not the source.
+ * - [MATCHED_TIME]: the event carries the *original* publication time reported
+ *   by the source platform, so the note lines up with the post's real place in
+ *   time. Posts whose timestamp is missing, zero, or impossibly far in the
+ *   future (beyond [FUTURE_SKEW_GRACE_SEC], to absorb device clock skew) fall
+ *   back to bridge time.
+ */
+enum class BridgeTimestampMode(val id: String, val label: String, val shortLabel: String) {
+    BRIDGED_TIME("bridged", "time bridged (when T-Post posted it)", "BRIDGED"),
+    MATCHED_TIME("matched", "matched original post time", "MATCHED"),
+    ;
+
+    /** The event timestamp this mode produces for a post created at [sourceCreatedAtSec]. */
+    fun resolveCreatedAt(sourceCreatedAtSec: Long, nowSec: Long): Long = when (this) {
+        BRIDGED_TIME -> nowSec
+        MATCHED_TIME -> sourceCreatedAtSec.takeIf {
+            it > 0L && it <= nowSec + FUTURE_SKEW_GRACE_SEC
+        } ?: nowSec
+    }
+
+    companion object {
+        /** Tolerated future clock skew between source platform and device. */
+        const val FUTURE_SKEW_GRACE_SEC = 2 * 3600L
+
+        /** Unknown/missing ids resolve to the default so old rows keep working. */
+        fun fromId(raw: String?): BridgeTimestampMode =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: BRIDGED_TIME
     }
 }
 

@@ -51,6 +51,7 @@ object DatabaseModule {
                 AppDatabase.MIGRATION_20_21,
                 AppDatabase.MIGRATION_21_22,
                 AppDatabase.MIGRATION_22_23,
+                AppDatabase.MIGRATION_23_24,
             )
             .build()
 
@@ -95,6 +96,9 @@ object DatabaseModule {
 
     @Provides
     fun provideBlossomBlobDao(db: AppDatabase): social.tbone.db.BlossomBlobDao = db.blossomBlobDao()
+
+    @Provides
+    fun provideMediaFolderDao(db: AppDatabase): social.tbone.db.MediaFolderDao = db.mediaFolderDao()
 
     @Provides
     fun provideFacebookBridgeDao(db: AppDatabase): social.tbone.db.FacebookBridgeDao = db.facebookBridgeDao()

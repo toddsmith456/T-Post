@@ -42,4 +42,11 @@ data class BlossomBlobEntity(
     val extension: String,
     /** Upload time, epoch millis — "date added" in the gallery. */
     val createdAt: Long,
+    /**
+     * Folder this index row is filed under ([MediaFolderEntity.id]), or null
+     * for "not filed" (shows under *all files*, in no folder). Moving a file
+     * updates this; copying inserts a second row pointing at the target
+     * folder — the bytes on the Blossom server never move.
+     */
+    val folderId: Long? = null,
 )

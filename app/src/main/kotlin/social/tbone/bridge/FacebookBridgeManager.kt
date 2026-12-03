@@ -98,11 +98,17 @@ class FacebookBridgeManager @Inject constructor(
         initialBackfill: BridgeInitialBackfill = BridgeInitialBackfill.FUTURE_ONLY,
         includeSourceLink: Boolean = false,
         bridgePinnedComments: Boolean = true,
+        timestampMode: BridgeTimestampMode = BridgeTimestampMode.BRIDGED_TIME,
         onStep: (BridgeCreationStep) -> Unit = {},
     ): FacebookBridgeEntity = withContext(Dispatchers.IO) {
         val canonicalUrl = SocialBridgeUrlNormalizer.normalize(platform, rawProfileInput)
             ?: throw IllegalArgumentException(
-                "Enter a valid ${platform.displayName} handle or URL (${platform.inputPlaceholder}).",
+                if (platform == BridgePlatform.HARBOR) {
+                    "Enter a valid Harbor server URL and 64-hex identity key " +
+                        "(e.g. https://harbor.example.com|${"0".repeat(64)})."
+                } else {
+                    "Enter a valid ${platform.displayName} handle or URL (${platform.inputPlaceholder})."
+                },
             )
 
         val existing = dao.getByFbUrl(canonicalUrl)
@@ -179,7 +185,8 @@ class FacebookBridgeManager @Inject constructor(
             bio = profile.bio,
             pictureUrl = nostrAvatarUrl,
             bannerUrl = nostrBannerUrl,
-            website = profile.canonicalUrl,
+            // Harbor canonical URLs carry "|identity" — the kind-0 website must stay a plain URL.
+            website = profile.canonicalUrl.substringBefore('|'),
             relays = relays,
         )
 
@@ -200,6 +207,7 @@ class FacebookBridgeManager @Inject constructor(
             enabled = true,
             includeSourceLink = includeSourceLink,
             bridgePinnedComments = bridgePinnedComments,
+            timestampMode = timestampMode.id,
             createdAt = now,
             lastSyncAt = now,
             lastStatus = if (metadataReport.succeeded) "profile created" else "profile saved locally (relay retry pending)",
@@ -591,7 +599,8 @@ class FacebookBridgeManager @Inject constructor(
             bio = profile.bio,
             pictureUrl = avatarUrl,
             bannerUrl = bannerUrl,
-            website = profile.canonicalUrl,
+            // Harbor canonical URLs carry "|identity" — the kind-0 website must stay a plain URL.
+            website = profile.canonicalUrl.substringBefore('|'),
             relays = relays,
         )
 
@@ -646,6 +655,16 @@ class FacebookBridgeManager @Inject constructor(
         dao.update(bridge.copy(includeSourceLink = include))
     }
 
+    /**
+     * Switches how this bridge timestamps bridged notes: "bridged" stamps the
+     * bridge time (default), "matched" stamps the original post time reported
+     * by the source platform.
+     */
+    suspend fun setTimestampMode(bridgeId: Long, mode: BridgeTimestampMode) = withContext(Dispatchers.IO) {
+        val bridge = dao.getById(bridgeId) ?: return@withContext
+        dao.update(bridge.copy(timestampMode = mode.id))
+    }
+
     /** Toggles whether pinned comments by the same Facebook account are bridged as NIP-10 replies. */
     suspend fun setBridgePinnedComments(bridgeId: Long, enabled: Boolean) = withContext(Dispatchers.IO) {
         val bridge = dao.getById(bridgeId) ?: return@withContext
@@ -698,6 +717,7 @@ class FacebookBridgeManager @Inject constructor(
                     enabled = bridge.enabled,
                     includeSourceLink = bridge.includeSourceLink,
                     bridgePinnedComments = bridge.bridgePinnedComments,
+                    timestampMode = bridge.timestampMode,
                     createdAt = bridge.createdAt,
                     lastSyncAt = bridge.lastSyncAt,
                     lastStatus = bridge.lastStatus,
@@ -818,6 +838,7 @@ class FacebookBridgeManager @Inject constructor(
                 enabled = payload.bridge.enabled,
                 includeSourceLink = payload.bridge.includeSourceLink,
                 bridgePinnedComments = payload.bridge.bridgePinnedComments,
+                timestampMode = BridgeTimestampMode.fromId(payload.bridge.timestampMode).id,
                 lastStatus = "imported backup",
                 lastError = null,
             )
@@ -837,6 +858,7 @@ class FacebookBridgeManager @Inject constructor(
                 enabled = payload.bridge.enabled,
                 includeSourceLink = payload.bridge.includeSourceLink,
                 bridgePinnedComments = payload.bridge.bridgePinnedComments,
+                timestampMode = BridgeTimestampMode.fromId(payload.bridge.timestampMode).id,
                 createdAt = payload.bridge.createdAt.takeIf { it > 0L } ?: now,
                 lastSyncAt = payload.bridge.lastSyncAt,
                 lastStatus = "imported backup",
@@ -984,12 +1006,14 @@ class FacebookBridgeManager @Inject constructor(
         // other platform keeps publishing `kind 1` notes. The decision is made from
         // the *payload* as well as the platform, so an imported backup or a future
         // long-form source routes correctly without another branch here.
+        val timestampMode = BridgeTimestampMode.fromId(bridge.timestampMode)
         val unsigned = if (post.isLongForm || BridgePlatform.fromId(bridge.platform).isLongForm) {
             FacebookBridgeNoteBuilder.buildLongFormNote(
                 pubkey = signer.pubkey,
                 post = post,
                 uploadedMedia = uploadedMedia,
                 includeSourceLink = bridge.includeSourceLink,
+                timestampMode = timestampMode,
             )
         } else {
             FacebookBridgeNoteBuilder.buildNote(
@@ -997,6 +1021,7 @@ class FacebookBridgeManager @Inject constructor(
                 post = post,
                 uploadedMedia = uploadedMedia,
                 includeSourceLink = bridge.includeSourceLink,
+                timestampMode = timestampMode,
             )
         }
         if (unsigned.content.isBlank()) {
@@ -1086,6 +1111,7 @@ class FacebookBridgeManager @Inject constructor(
             comment = comment,
             uploadedMedia = uploadedMedia,
             relayHint = relayHint,
+            timestampMode = BridgeTimestampMode.fromId(bridge.timestampMode),
         )
         if (unsigned.content.isBlank()) {
             error("Pinned comment had no publishable content")

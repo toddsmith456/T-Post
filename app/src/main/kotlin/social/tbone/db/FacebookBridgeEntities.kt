@@ -1,5 +1,6 @@
 package social.tbone.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -55,6 +56,13 @@ data class FacebookBridgeEntity(
     val includeSourceLink: Boolean = false,
     /** Whether to also bridge pinned comments authored by the same Facebook account. */
     val bridgePinnedComments: Boolean = true,
+    /**
+     * How bridged notes are timestamped — [social.tbone.bridge.BridgeTimestampMode.id]:
+     * `"bridged"` (default) stamps the time the note was bridged, `"matched"`
+     * stamps the original post time reported by the source platform.
+     */
+    @ColumnInfo(defaultValue = "'bridged'")
+    val timestampMode: String = "bridged",
     /** Epoch ms when the bridge was created. */
     val createdAt: Long,
     /** Epoch ms of the most recent completed sync attempt. */

@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +28,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.ViewList
@@ -61,6 +66,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 import social.tbone.db.BlossomBlobEntity
+import social.tbone.db.MediaFolderEntity
 import social.tbone.media.FileKinds
 import social.tbone.media.MediaFormat
 import social.tbone.media.MediaLayout
@@ -74,6 +80,7 @@ import social.tbone.ui.media.ImageViewer
 import social.tbone.ui.media.VideoViewerDialog
 import social.tbone.ui.theme.appBorder
 import social.tbone.ui.theme.appCornerShape
+import java.io.File
 
 /**
  * The MEDIA tab — T-Post's whole point.
@@ -92,6 +99,8 @@ fun MediaGalleryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     val pendingSharedUrl by viewModel.pendingSharedUrl.collectAsStateWithLifecycle()
+    val thumbnails by viewModel.thumbnails.collectAsStateWithLifecycle()
+    val thumbnailFailed by viewModel.thumbnailFailed.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showUploadPanel by remember { mutableStateOf(false) }
@@ -101,6 +110,12 @@ fun MediaGalleryScreen(
     var deleteTarget by remember { mutableStateOf<BlossomBlobEntity?>(null) }
     var imagePreview by remember { mutableStateOf<String?>(null) }
     var videoPreview by remember { mutableStateOf<String?>(null) }
+    // Folder management: long-press actions sheet, name dialog (create/rename),
+    // delete confirmation, and the per-file move/copy target picker.
+    var folderActionsTarget by remember { mutableStateOf<MediaFolderEntity?>(null) }
+    var folderNameDialogMode by remember { mutableStateOf<FolderNameDialogMode?>(null) }
+    var folderDeleteTarget by remember { mutableStateOf<MediaFolderEntity?>(null) }
+    var folderPickerTarget by remember { mutableStateOf<Pair<BlossomBlobEntity, FolderPickMode>?>(null) }
     val videoQuality = LocalVideoQuality.current
 
     // Sharing a link to T-Post automatically opens this tab and launches
@@ -154,32 +169,50 @@ fun MediaGalleryScreen(
                 onPickSort = viewModel::setSort,
                 onToggleLayout = viewModel::setLayoutFromToggle,
             )
+            MediaFolderBar(
+                state = state,
+                onSelectFolder = viewModel::selectFolder,
+                onNewFolder = { folderNameDialogMode = FolderNameDialogMode.Create },
+                onFolderActions = { folderActionsTarget = it },
+            )
             LibrarySummary(state = state)
 
             Box(modifier = Modifier.weight(1f)) {
                 when {
                     state.isEmpty -> EmptyLibrary(
                         onUpload = { showUploadPanel = true },
+                        folderEmpty = state.isCurrentFolderEmpty,
+                        folderName = state.currentFolder?.name,
                     )
 
                     state.layout == MediaLayout.GRID -> MediaGrid(
-                        files = state.files,
+                        files = state.visibleFiles,
+                        thumbnails = thumbnails,
+                        thumbnailFailed = thumbnailFailed,
+                        onRequestThumbnail = viewModel::requestThumbnail,
                         onOpenBlob = onOpenBlob,
                         onCopyLink = viewModel::copyLink,
                         onCopyHash = viewModel::copyHash,
                         onOpen = { url -> openUrl(context, url) },
                         onShare = { url -> shareUrl(context, url) },
+                        onMoveToFolder = { blob -> folderPickerTarget = blob to FolderPickMode.MOVE },
+                        onCopyToFolder = { blob -> folderPickerTarget = blob to FolderPickMode.COPY },
                         onDelete = { blob -> deleteTarget = blob },
                         onForget = viewModel::forget,
                     )
 
                     else -> MediaList(
-                        files = state.files,
+                        files = state.visibleFiles,
+                        thumbnails = thumbnails,
+                        thumbnailFailed = thumbnailFailed,
+                        onRequestThumbnail = viewModel::requestThumbnail,
                         onOpenBlob = onOpenBlob,
                         onCopyLink = viewModel::copyLink,
                         onCopyHash = viewModel::copyHash,
                         onOpen = { url -> openUrl(context, url) },
                         onShare = { url -> shareUrl(context, url) },
+                        onMoveToFolder = { blob -> folderPickerTarget = blob to FolderPickMode.MOVE },
+                        onCopyToFolder = { blob -> folderPickerTarget = blob to FolderPickMode.COPY },
                         onDelete = { blob -> deleteTarget = blob },
                         onForget = viewModel::forget,
                     )
@@ -281,6 +314,65 @@ fun MediaGalleryScreen(
                     showAddLinkDialog = false
                 }
             },
+        )
+    }
+
+    folderPickerTarget?.let { (blob, mode) ->
+        FolderPickerDialog(
+            blob = blob,
+            mode = mode,
+            folders = state.folders,
+            onPick = { folderId ->
+                folderPickerTarget = null
+                if (mode == FolderPickMode.MOVE) viewModel.moveBlobToFolder(blob, folderId)
+                else viewModel.copyBlobToFolder(blob, folderId)
+            },
+            onCreateFolderAndPick = { name ->
+                folderPickerTarget = null
+                viewModel.createFolder(name) { newId ->
+                    if (mode == FolderPickMode.MOVE) viewModel.moveBlobToFolder(blob, newId)
+                    else viewModel.copyBlobToFolder(blob, newId)
+                }
+            },
+            onDismiss = { folderPickerTarget = null },
+        )
+    }
+
+    folderNameDialogMode?.let { mode ->
+        FolderNameDialog(
+            mode = mode,
+            onDismiss = { folderNameDialogMode = null },
+            onConfirm = { name ->
+                folderNameDialogMode = null
+                if (mode is FolderNameDialogMode.Rename) viewModel.renameFolder(mode.id, name)
+                else viewModel.createFolder(name)
+            },
+        )
+    }
+
+    folderDeleteTarget?.let { folder ->
+        FolderDeleteDialog(
+            folder = folder,
+            onConfirm = {
+                viewModel.deleteFolder(folder.id)
+                folderDeleteTarget = null
+            },
+            onDismiss = { folderDeleteTarget = null },
+        )
+    }
+
+    folderActionsTarget?.let { folder ->
+        FolderActionsDialog(
+            folderName = folder.name,
+            onRename = {
+                folderActionsTarget = null
+                folderNameDialogMode = FolderNameDialogMode.Rename(folder.id, folder.name)
+            },
+            onDelete = {
+                folderActionsTarget = null
+                folderDeleteTarget = folder
+            },
+            onDismiss = { folderActionsTarget = null },
         )
     }
 
@@ -408,11 +500,12 @@ private fun LibrarySummary(state: MediaUiState) {
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val files = state.files.size
-        val summary = if (files == 0) {
-            "no files"
-        } else {
-            buildString {
+        val files = state.visibleFiles.size
+        val summary = buildString {
+            state.currentFolder?.let { append("in \"${it.name}\" · ") }
+            if (files == 0) {
+                append("no files")
+            } else {
                 append(if (files == 1) "1 file" else "$files files")
                 append(" · ")
                 append(MediaFormat.bytes(state.totalBytes))
@@ -439,11 +532,16 @@ private fun LibrarySummary(state: MediaUiState) {
 @Composable
 private fun MediaGrid(
     files: List<BlossomBlobEntity>,
+    thumbnails: Map<Long, File>,
+    thumbnailFailed: Set<Long>,
+    onRequestThumbnail: (BlossomBlobEntity) -> Unit,
     onOpenBlob: (BlossomBlobEntity) -> Unit,
     onCopyLink: (BlossomBlobEntity) -> Unit,
     onCopyHash: (BlossomBlobEntity) -> Unit,
     onOpen: (String) -> Unit,
     onShare: (String) -> Unit,
+    onMoveToFolder: (BlossomBlobEntity) -> Unit,
+    onCopyToFolder: (BlossomBlobEntity) -> Unit,
     onDelete: (BlossomBlobEntity) -> Unit,
     onForget: (BlossomBlobEntity) -> Unit,
 ) {
@@ -457,11 +555,16 @@ private fun MediaGrid(
         items(files, key = { it.id }) { blob ->
             GridTile(
                 blob = blob,
+                thumbnails = thumbnails,
+                thumbnailFailed = thumbnailFailed,
+                onRequestThumbnail = onRequestThumbnail,
                 onPreview = { onOpenBlob(blob) },
                 onCopyLink = { onCopyLink(blob) },
                 onCopyHash = { onCopyHash(blob) },
                 onOpen = { onOpen(blob.url) },
                 onShare = { onShare(blob.url) },
+                onMoveToFolder = { onMoveToFolder(blob) },
+                onCopyToFolder = { onCopyToFolder(blob) },
                 onDelete = { onDelete(blob) },
                 onForget = { onForget(blob) },
             )
@@ -472,11 +575,16 @@ private fun MediaGrid(
 @Composable
 private fun GridTile(
     blob: BlossomBlobEntity,
+    thumbnails: Map<Long, File>,
+    thumbnailFailed: Set<Long>,
+    onRequestThumbnail: (BlossomBlobEntity) -> Unit,
     onPreview: () -> Unit,
     onCopyLink: () -> Unit,
     onCopyHash: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onCopyToFolder: () -> Unit,
     onDelete: () -> Unit,
     onForget: () -> Unit,
 ) {
@@ -491,21 +599,14 @@ private fun GridTile(
             .clickable { onPreview() },
     ) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
-            if (FileKinds.isThumbnailable(blob.mime, blob.name)) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(blob.url)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = blob.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    FileGlyph(mime = blob.mime, name = blob.name, size = 56.dp)
-                }
-            }
+            MediaThumbnail(
+                blob = blob,
+                thumbnails = thumbnails,
+                thumbnailFailed = thumbnailFailed,
+                onRequestThumbnail = onRequestThumbnail,
+                modifier = Modifier.fillMaxSize(),
+                glyphSize = 56.dp,
+            )
 
             // Type badge, like a file-manager extension column.
             Text(
@@ -524,6 +625,8 @@ private fun GridTile(
                 onCopyHash = onCopyHash,
                 onOpen = onOpen,
                 onShare = onShare,
+                onMoveToFolder = onMoveToFolder,
+                onCopyToFolder = onCopyToFolder,
                 onDelete = onDelete,
                 onForget = onForget,
                 modifier = Modifier.align(Alignment.TopEnd),
@@ -552,11 +655,16 @@ private fun GridTile(
 @Composable
 private fun MediaList(
     files: List<BlossomBlobEntity>,
+    thumbnails: Map<Long, File>,
+    thumbnailFailed: Set<Long>,
+    onRequestThumbnail: (BlossomBlobEntity) -> Unit,
     onOpenBlob: (BlossomBlobEntity) -> Unit,
     onCopyLink: (BlossomBlobEntity) -> Unit,
     onCopyHash: (BlossomBlobEntity) -> Unit,
     onOpen: (String) -> Unit,
     onShare: (String) -> Unit,
+    onMoveToFolder: (BlossomBlobEntity) -> Unit,
+    onCopyToFolder: (BlossomBlobEntity) -> Unit,
     onDelete: (BlossomBlobEntity) -> Unit,
     onForget: (BlossomBlobEntity) -> Unit,
 ) {
@@ -568,11 +676,16 @@ private fun MediaList(
         items(files, key = { it.id }) { blob ->
             ListRow(
                 blob = blob,
+                thumbnails = thumbnails,
+                thumbnailFailed = thumbnailFailed,
+                onRequestThumbnail = onRequestThumbnail,
                 onPreview = { onOpenBlob(blob) },
                 onCopyLink = { onCopyLink(blob) },
                 onCopyHash = { onCopyHash(blob) },
                 onOpen = { onOpen(blob.url) },
                 onShare = { onShare(blob.url) },
+                onMoveToFolder = { onMoveToFolder(blob) },
+                onCopyToFolder = { onCopyToFolder(blob) },
                 onDelete = { onDelete(blob) },
                 onForget = { onForget(blob) },
             )
@@ -583,11 +696,16 @@ private fun MediaList(
 @Composable
 private fun ListRow(
     blob: BlossomBlobEntity,
+    thumbnails: Map<Long, File>,
+    thumbnailFailed: Set<Long>,
+    onRequestThumbnail: (BlossomBlobEntity) -> Unit,
     onPreview: () -> Unit,
     onCopyLink: () -> Unit,
     onCopyHash: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onCopyToFolder: () -> Unit,
     onDelete: () -> Unit,
     onForget: () -> Unit,
 ) {
@@ -601,24 +719,19 @@ private fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier
+                .size(42.dp)
+                .clip(appCornerShape(MaterialTheme.shapes.small)),
             contentAlignment = Alignment.Center,
         ) {
-            if (FileKinds.isThumbnailable(blob.mime, blob.name)) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(blob.url)
-                        .crossfade(false)
-                        .build(),
-                    contentDescription = blob.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(appCornerShape(MaterialTheme.shapes.small)),
-                )
-            } else {
-                FileGlyph(mime = blob.mime, name = blob.name, size = 42.dp)
-            }
+            MediaThumbnail(
+                blob = blob,
+                thumbnails = thumbnails,
+                thumbnailFailed = thumbnailFailed,
+                onRequestThumbnail = onRequestThumbnail,
+                modifier = Modifier.fillMaxSize(),
+                glyphSize = 34.dp,
+            )
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -650,6 +763,8 @@ private fun ListRow(
             onCopyHash = onCopyHash,
             onOpen = onOpen,
             onShare = onShare,
+            onMoveToFolder = onMoveToFolder,
+            onCopyToFolder = onCopyToFolder,
             onDelete = onDelete,
             onForget = onForget,
         )
@@ -665,6 +780,8 @@ private fun MediaOverflowMenu(
     onCopyHash: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onCopyToFolder: () -> Unit,
     onDelete: () -> Unit,
     onForget: () -> Unit,
     modifier: Modifier = Modifier,
@@ -698,6 +815,8 @@ private fun MediaOverflowMenu(
             FileMenuItem("copy sha256") { expanded = false; onCopyHash() }
             FileMenuItem("share link…") { expanded = false; onShare() }
             FileMenuItem("open in browser") { expanded = false; onOpen() }
+            FileMenuItem("move to folder…", icon = Icons.AutoMirrored.Outlined.DriveFileMove) { expanded = false; onMoveToFolder() }
+            FileMenuItem("copy to folder…", icon = Icons.Outlined.ContentCopy) { expanded = false; onCopyToFolder() }
             FileMenuItem("request blossom delete", danger = true) { expanded = false; onDelete() }
             FileMenuItem("remove from this list") { expanded = false; onForget() }
         }
@@ -708,6 +827,7 @@ private fun MediaOverflowMenu(
 private fun FileMenuItem(
     label: String,
     danger: Boolean = false,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
@@ -719,6 +839,18 @@ private fun FileMenuItem(
                 ),
             )
         },
+        leadingIcon = if (icon != null) {
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = BonyColors.TextMute,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        } else {
+            null
+        },
         onClick = onClick,
     )
 }
@@ -726,7 +858,11 @@ private fun FileMenuItem(
 // ── Empty state, FAB, banners, dialogs ───────────────────────────────────────
 
 @Composable
-private fun EmptyLibrary(onUpload: () -> Unit) {
+private fun EmptyLibrary(
+    onUpload: () -> Unit,
+    folderEmpty: Boolean = false,
+    folderName: String? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -737,12 +873,20 @@ private fun EmptyLibrary(onUpload: () -> Unit) {
         EmptyGalleryArt()
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "nothing on your servers yet",
+            text = when {
+                folderEmpty && folderName != null -> "\"$folderName\" is empty"
+                folderEmpty -> "this folder is empty"
+                else -> "nothing on your servers yet"
+            },
             style = BonyType.body.copy(color = BonyColors.Text),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Files you upload land here with a link you can paste into any Nostr client. Nothing is published as a note.",
+            text = if (folderEmpty) {
+                "This folder is empty. Upload a file while it is open, or use move/copy to folder… from a file's ⋮ menu."
+            } else {
+                "Files you upload land here with a link you can paste into any Nostr client. Nothing is published as a note."
+            },
             style = BonyType.metaDim.copy(color = BonyColors.TextMute),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -981,6 +1125,396 @@ private fun DeleteRequestDialog(
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 )
             }
+        }
+    }
+}
+
+// ── Folders ──────────────────────────────────────────────────────────────────
+
+/** Per-file folder action picked in the overflow menu. */
+private enum class FolderPickMode { MOVE, COPY }
+
+/** What the folder-name dialog is for. */
+private sealed interface FolderNameDialogMode {
+    data object Create : FolderNameDialogMode
+    data class Rename(val id: Long, val current: String) : FolderNameDialogMode
+}
+
+/**
+ * The folder bar under the top bar: "all files", one chip per folder, and a
+ * "new" chip. Long-press a folder chip for rename/delete.
+ */
+@Composable
+private fun MediaFolderBar(
+    state: MediaUiState,
+    onSelectFolder: (Long?) -> Unit,
+    onNewFolder: () -> Unit,
+    onFolderActions: (MediaFolderEntity) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FolderChip(
+            label = "all files",
+            selected = state.currentFolderId == null,
+            onClick = { onSelectFolder(null) },
+        )
+        state.folders.forEach { folder ->
+            FolderChip(
+                label = folder.name,
+                selected = state.currentFolderId == folder.id,
+                onClick = { onSelectFolder(folder.id) },
+                onLongClick = { onFolderActions(folder) },
+            )
+        }
+        Row(
+            modifier = Modifier
+                .appBorder(1.dp, BonyColors.AccentDim)
+                .clip(CircleShape)
+                .clickable { onNewFolder() }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = "new folder",
+                tint = BonyColors.Accent,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("new", style = BonyType.caption.copy(color = BonyColors.Accent))
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FolderChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val background = if (selected) BonyColors.Accent else BonyColors.SurfaceAlt
+    val foreground = if (selected) BonyColors.Bg else BonyColors.TextDim
+    val border = if (selected) BonyColors.Accent else BonyColors.Rule
+    val modifier = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    Box(
+        modifier = modifier
+            .appBorder(1.dp, border)
+            .background(background, CircleShape)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    ) {
+        Text(
+            text = label,
+            style = BonyType.caption.copy(color = foreground),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Rename/delete sheet for a long-pressed folder chip. */
+@Composable
+private fun FolderActionsDialog(
+    folderName: String,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("\"$folderName\"", style = BonyType.body.copy(color = BonyColors.Text)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "rename",
+                    style = BonyType.meta.copy(color = BonyColors.Text),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(appCornerShape(MaterialTheme.shapes.small))
+                        .clickable { onRename() }
+                        .padding(vertical = 9.dp, horizontal = 6.dp),
+                )
+                Text(
+                    text = "delete folder",
+                    style = BonyType.meta.copy(color = BonyColors.Danger),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(appCornerShape(MaterialTheme.shapes.small))
+                        .clickable { onDelete() }
+                        .padding(vertical = 9.dp, horizontal = 6.dp),
+                )
+                Text(
+                    text = "deleting a folder never deletes files — they return to all files.",
+                    style = BonyType.caption.copy(color = BonyColors.TextMute),
+                    modifier = Modifier.padding(start = 6.dp, top = 4.dp, end = 6.dp),
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("close", style = BonyType.tag.copy(color = BonyColors.TextMute))
+            }
+        },
+    )
+}
+
+/** Create/rename folder name prompt. */
+@Composable
+private fun FolderNameDialog(
+    mode: FolderNameDialogMode,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(mode) {
+        mutableStateOf(if (mode is FolderNameDialogMode.Rename) mode.current else "")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (mode is FolderNameDialogMode.Create) "new folder" else "rename folder",
+                style = BonyType.body.copy(color = BonyColors.Text),
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(64) },
+                singleLine = true,
+                label = { Text("folder name") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = { onConfirm(name.trim()) }) {
+                Text("save", style = BonyType.tag.copy(color = BonyColors.Accent))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("cancel", style = BonyType.tag.copy(color = BonyColors.TextMute))
+            }
+        },
+    )
+}
+
+/** Delete-folder confirmation. */
+@Composable
+private fun FolderDeleteDialog(
+    folder: MediaFolderEntity,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("delete folder?", style = BonyType.body.copy(color = BonyColors.Text)) },
+        text = {
+            Text(
+                text = "\"${folder.name}\" will be removed. Files inside go back under " +
+                    "all files — nothing is deleted from your Blossom servers.",
+                style = BonyType.meta.copy(color = BonyColors.TextMute),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("delete", style = BonyType.tag.copy(color = BonyColors.Danger))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("cancel", style = BonyType.tag.copy(color = BonyColors.TextMute))
+            }
+        },
+    )
+}
+
+/** Move/copy target picker shown from a file's ⋮ menu. */
+@Composable
+private fun FolderPickerDialog(
+    blob: BlossomBlobEntity,
+    mode: FolderPickMode,
+    folders: List<MediaFolderEntity>,
+    onPick: (Long?) -> Unit,
+    onCreateFolderAndPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var creatingNew by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (mode == FolderPickMode.MOVE) "move to folder…" else "copy to folder…",
+                style = BonyType.body.copy(color = BonyColors.Text),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = blob.name,
+                    style = BonyType.caption.copy(color = BonyColors.TextDim),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (mode == FolderPickMode.MOVE) {
+                        "Folders are local — moving never touches the file on your Blossom server."
+                    } else {
+                        "Copying adds this file to another folder; the server keeps one copy."
+                    },
+                    style = BonyType.caption.copy(color = BonyColors.TextMute),
+                )
+                Spacer(Modifier.height(6.dp))
+                PickerRow(
+                    label = "all files (not filed)",
+                    selected = blob.folderId == null,
+                    enabled = blob.folderId != null,
+                    onClick = { onPick(null) },
+                )
+                folders.forEach { folder ->
+                    PickerRow(
+                        label = folder.name,
+                        selected = blob.folderId == folder.id,
+                        enabled = blob.folderId != folder.id,
+                        onClick = { onPick(folder.id) },
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                if (creatingNew) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it.take(64) },
+                        singleLine = true,
+                        label = { Text("new folder name") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            enabled = newName.isNotBlank(),
+                            onClick = { onCreateFolderAndPick(newName.trim()) },
+                        ) {
+                            Text("create & choose", style = BonyType.tag.copy(color = BonyColors.Accent))
+                        }
+                        TextButton(onClick = { creatingNew = false }) {
+                            Text("cancel", style = BonyType.tag.copy(color = BonyColors.TextMute))
+                        }
+                    }
+                } else {
+                    TextButton(onClick = { creatingNew = true }) {
+                        Text("+ new folder…", style = BonyType.tag.copy(color = BonyColors.Accent))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("close", style = BonyType.tag.copy(color = BonyColors.TextMute))
+            }
+        },
+    )
+}
+
+@Composable
+private fun PickerRow(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .clip(appCornerShape(MaterialTheme.shapes.small))
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (selected) "• $label" else label,
+            style = BonyType.meta.copy(
+                color = when {
+                    selected -> BonyColors.Accent
+                    enabled -> BonyColors.Text
+                    else -> BonyColors.TextMute
+                },
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!enabled) {
+            Text("current", style = BonyType.caption.copy(color = BonyColors.TextMute))
+        }
+    }
+}
+
+// ── Thumbnails ───────────────────────────────────────────────────────────────
+
+/**
+ * One gallery thumbnail cell.
+ *
+ * Images show a tiny locally-generated compressed preview; videos show their
+ * **first frame**. While a thumbnail is being generated the tile shows a
+ * spinner; if generation fails, images fall back to the legacy remote preview
+ * and videos keep the file glyph. Non-media categories always show the glyph.
+ */
+@Composable
+private fun MediaThumbnail(
+    blob: BlossomBlobEntity,
+    thumbnails: Map<Long, File>,
+    thumbnailFailed: Set<Long>,
+    onRequestThumbnail: (BlossomBlobEntity) -> Unit,
+    modifier: Modifier = Modifier,
+    glyphSize: androidx.compose.ui.unit.Dp,
+) {
+    val category = FileKinds.categoryOf(blob.mime, blob.name)
+    val thumbSource = (category == FileCategory.IMAGE && FileKinds.isThumbnailable(blob.mime, blob.name)) ||
+        category == FileCategory.VIDEO
+    val thumb = thumbnails[blob.id]
+    val failed = blob.id in thumbnailFailed
+
+    LaunchedEffect(blob.id, thumb, failed) {
+        if (thumbSource && thumb == null && !failed) onRequestThumbnail(blob)
+    }
+
+    when {
+        thumb != null -> AsyncImage(
+            model = thumb,
+            contentDescription = blob.name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        failed && category == FileCategory.IMAGE -> AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(blob.url)
+                .crossfade(true)
+                .build(),
+            contentDescription = blob.name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        thumbSource -> Box(modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 1.5.dp,
+                color = BonyColors.TextMute,
+            )
+        }
+        else -> Box(modifier, contentAlignment = Alignment.Center) {
+            FileGlyph(mime = blob.mime, name = blob.name, size = glyphSize)
         }
     }
 }

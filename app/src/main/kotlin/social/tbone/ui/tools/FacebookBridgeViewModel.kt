@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import social.tbone.bridge.BridgeCreationStep
 import social.tbone.bridge.BridgeInitialBackfill
+import social.tbone.bridge.BridgeTimestampMode
 import social.tbone.bridge.BridgePlatform
 import social.tbone.bridge.FacebookBridgeManager
 import social.tbone.db.FacebookBridgeEntity
@@ -81,6 +82,7 @@ class FacebookBridgeViewModel @Inject constructor(
         initialBackfill: BridgeInitialBackfill,
         includeSourceLink: Boolean,
         bridgePinnedComments: Boolean,
+        timestampMode: BridgeTimestampMode = BridgeTimestampMode.BRIDGED_TIME,
         onCreated: () -> Unit,
     ) {
         if (localState.value.creating) return
@@ -101,6 +103,7 @@ class FacebookBridgeViewModel @Inject constructor(
                     initialBackfill = initialBackfill,
                     includeSourceLink = includeSourceLink,
                     bridgePinnedComments = bridgePinnedComments,
+                    timestampMode = timestampMode,
                     onStep = { step ->
                         localState.update { it.copy(creationStep = step) }
                     },
@@ -206,6 +209,26 @@ class FacebookBridgeViewModel @Inject constructor(
     fun setIncludeSourceLink(bridgeId: Long, include: Boolean) {
         viewModelScope.launch {
             manager.setIncludeSourceLink(bridgeId, include)
+        }
+    }
+
+    /**
+     * Switches the bridge's timestamp mode: BRIDGED_TIME stamps notes with the
+     * bridge time (default), MATCHED_TIME stamps them with the original post
+     * time reported by the source platform.
+     */
+    fun setTimestampMode(bridgeId: Long, mode: BridgeTimestampMode) {
+        viewModelScope.launch {
+            manager.setTimestampMode(bridgeId, mode)
+            localState.update {
+                it.copy(
+                    message = if (mode == BridgeTimestampMode.MATCHED_TIME) {
+                        "New posts will carry their original post time"
+                    } else {
+                        "New posts will carry the time they are bridged"
+                    },
+                )
+            }
         }
     }
 

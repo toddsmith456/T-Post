@@ -36,6 +36,7 @@ class FacebookBridgeNoteBuilderTest {
             post = post,
             uploadedMedia = media,
             includeSourceLink = false,
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
             nowSec = 1_795_000_600L,
         )
 
@@ -113,6 +114,7 @@ class FacebookBridgeNoteBuilderTest {
             comment = comment,
             uploadedMedia = replyMedia,
             relayHint = "wss://relay.damus.io",
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
             nowSec = 1_795_000_600L,
         )
 
@@ -303,5 +305,108 @@ class FacebookBridgeNoteBuilderTest {
         )
         val titleTag = titleless.tags.first { it[0].jsonPrimitive.content == "title" }
         assertEquals("Untitled", titleTag[1].jsonPrimitive.content)
+    }
+
+    @Test
+    fun timestampModeDefaultsToBridgedTimeAndMatchedKeepsOriginalTime() {
+        val now = 1_795_200_000L
+        val oldPost = FacebookPostData(
+            fingerprint = "ts1",
+            createdAtSec = 1_700_000_000L, // long before `now`
+            text = "an old post",
+        )
+
+        // Default mode: the note carries the bridge time, whatever the source said.
+        val bridged = FacebookBridgeNoteBuilder.buildNote(
+            pubkey = dummyPubkey,
+            post = oldPost,
+            uploadedMedia = emptyList(),
+            nowSec = now,
+        )
+        assertEquals(now, bridged.createdAt)
+
+        // Matched mode: the original publication time survives, even for old posts.
+        val matched = FacebookBridgeNoteBuilder.buildNote(
+            pubkey = dummyPubkey,
+            post = oldPost,
+            uploadedMedia = emptyList(),
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
+            nowSec = now,
+        )
+        assertEquals(1_700_000_000L, matched.createdAt)
+
+        // Matched falls back to bridge time when the source timestamp is missing.
+        val noTime = FacebookPostData(fingerprint = "ts2", createdAtSec = 0L, text = "no timestamp")
+        val fallback = FacebookBridgeNoteBuilder.buildNote(
+            pubkey = dummyPubkey,
+            post = noTime,
+            uploadedMedia = emptyList(),
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
+            nowSec = now,
+        )
+        assertEquals(now, fallback.createdAt)
+
+        // Matched tolerates small future clock skew but rejects impossible stamps.
+        val skewed = FacebookPostData(fingerprint = "ts3", createdAtSec = now + 3600, text = "skew")
+        val skewedNote = FacebookBridgeNoteBuilder.buildNote(
+            pubkey = dummyPubkey,
+            post = skewed,
+            uploadedMedia = emptyList(),
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
+            nowSec = now,
+        )
+        assertEquals(now + 3600, skewedNote.createdAt)
+
+        val brokenClock = FacebookPostData(fingerprint = "ts4", createdAtSec = now + 86_400, text = "broken")
+        val brokenNote = FacebookBridgeNoteBuilder.buildNote(
+            pubkey = dummyPubkey,
+            post = brokenClock,
+            uploadedMedia = emptyList(),
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
+            nowSec = now,
+        )
+        assertEquals(now, brokenNote.createdAt)
+    }
+
+    @Test
+    fun longFormPublishedAtStaysOriginalWhileCreatedAtFollowsMode() {
+        val now = 1_795_200_000L
+        val post = FacebookPostData(
+            fingerprint = "lf-ts",
+            createdAtSec = 1_700_000_000L,
+            longFormTitle = "Old essay",
+            longFormBody = "Body",
+        )
+
+        val bridged = FacebookBridgeNoteBuilder.buildLongFormNote(
+            pubkey = dummyPubkey,
+            post = post,
+            nowSec = now,
+        )
+        val matched = FacebookBridgeNoteBuilder.buildLongFormNote(
+            pubkey = dummyPubkey,
+            post = post,
+            timestampMode = BridgeTimestampMode.MATCHED_TIME,
+            nowSec = now,
+        )
+
+        assertEquals(now, bridged.createdAt)
+        assertEquals(1_700_000_000L, matched.createdAt)
+        // NIP-23 `published_at` always carries the original time, in both modes.
+        for (event in listOf(bridged, matched)) {
+            val publishedAt = event.tags
+                .first { it[0].jsonPrimitive.content == "published_at" }[1]
+                .jsonPrimitive.content
+            assertEquals("1700000000", publishedAt)
+        }
+    }
+
+    @Test
+    fun timestampModeFromIdResolvesUnknownValuesToBridged() {
+        assertEquals(BridgeTimestampMode.BRIDGED_TIME, BridgeTimestampMode.fromId(null))
+        assertEquals(BridgeTimestampMode.BRIDGED_TIME, BridgeTimestampMode.fromId("nonsense"))
+        assertEquals(BridgeTimestampMode.BRIDGED_TIME, BridgeTimestampMode.fromId("bridged"))
+        assertEquals(BridgeTimestampMode.MATCHED_TIME, BridgeTimestampMode.fromId("matched"))
+        assertEquals(BridgeTimestampMode.MATCHED_TIME, BridgeTimestampMode.fromId(" MATCHED "))
     }
 }

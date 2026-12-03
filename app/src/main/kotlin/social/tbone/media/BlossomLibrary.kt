@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -17,6 +18,8 @@ import social.tbone.account.AccountRepository
 import social.tbone.account.signer.NostrSignerFactory
 import social.tbone.db.BlossomBlobDao
 import social.tbone.db.BlossomBlobEntity
+import social.tbone.db.MediaFolderDao
+import social.tbone.db.MediaFolderEntity
 import social.tbone.di.ImageClientProvider
 import social.tbone.media.blossom.BlossomAuth
 import social.tbone.media.blossom.BlossomClient
@@ -41,6 +44,7 @@ import javax.inject.Singleton
 @Singleton
 class BlossomLibrary @Inject constructor(
     private val dao: BlossomBlobDao,
+    private val folderDao: MediaFolderDao,
     private val accountRepository: AccountRepository,
     private val signerFactory: NostrSignerFactory,
     private val uploader: BlossomUploader,
@@ -49,12 +53,106 @@ class BlossomLibrary @Inject constructor(
 ) {
 
     /** The active account's uploaded files, newest first. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uploads: Flow<List<BlossomBlobEntity>> = accountRepository.activeAccount
         .map { it?.pubkey }
         .distinctUntilChanged()
         .flatMapLatest { pubkey ->
             if (pubkey.isNullOrEmpty()) flowOf(emptyList()) else dao.observeForAccount(pubkey)
         }
+
+    /** The active account's media folders, alphabetically. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val folders: Flow<List<MediaFolderEntity>> = accountRepository.activeAccount
+        .map { it?.pubkey }
+        .distinctUntilChanged()
+        .flatMapLatest { pubkey ->
+            if (pubkey.isNullOrEmpty()) flowOf(emptyList()) else folderDao.observeForAccount(pubkey)
+        }
+
+    // ── Folders: a local organising layer over the Blossom index ────────────
+    //
+    // Folders never move bytes on any server. Moving a file rewrites its
+    // `folderId`; copying inserts a second index row for the same URL so the
+    // same blob can live in several folders. Deleting a folder sends its files
+    // back to "all files" — nothing is ever deleted with a folder.
+
+    /**
+     * Creates a folder for the active account.
+     * @throws IllegalStateException when there is no active account or the
+     *   name is already taken (case-insensitive); IllegalArgumentException when
+     *   the name is blank.
+     */
+    suspend fun createFolder(rawName: String): Long = withContext(Dispatchers.IO) {
+        val account = accountRepository.activeAccount.first()
+            ?: error("no active account — add one first")
+        val name = sanitizeFolderName(rawName)
+        val existing = folderDao.getAllForAccount(account.pubkey)
+        if (existing.any { it.name.equals(name, ignoreCase = true) }) {
+            throw IllegalStateException("\"$name\" already exists")
+        }
+        val id = folderDao.insert(
+            MediaFolderEntity(
+                accountPubkey = account.pubkey,
+                name = name,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+        Timber.i("blossom library: created media folder %s", name)
+        id
+    }
+
+    /**
+     * Renames a folder.
+     * @throws IllegalStateException when the new name collides with a sibling.
+     */
+    suspend fun renameFolder(folderId: Long, rawName: String) = withContext(Dispatchers.IO) {
+        val folder = folderDao.getById(folderId) ?: return@withContext
+        val name = sanitizeFolderName(rawName)
+        val siblings = folderDao.getAllForAccount(folder.accountPubkey)
+        if (siblings.any { it.id != folderId && it.name.equals(name, ignoreCase = true) }) {
+            throw IllegalStateException("\"$name\" already exists")
+        }
+        folderDao.rename(folderId, name)
+    }
+
+    /** Deletes a folder; its files return to "all files" (nothing is removed). */
+    suspend fun deleteFolder(folderId: Long) = withContext(Dispatchers.IO) {
+        dao.unassignFolder(folderId)
+        folderDao.deleteById(folderId)
+        Timber.i("blossom library: deleted media folder %d", folderId)
+    }
+
+    /** Files the given index rows into [folderId] (null = "all files" / unfiled). */
+    suspend fun moveBlobs(blobIds: List<Long>, folderId: Long?) {
+        if (blobIds.isEmpty()) return
+        withContext(Dispatchers.IO) { dao.setFolder(blobIds, folderId) }
+    }
+
+    /**
+     * Copies the given index rows into [folderId] — a second row for the same
+     * URL, so the file appears in both places. Rows already in the target
+     * folder are skipped; the Blossom server is never contacted.
+     * @return number of rows actually created.
+     */
+    suspend fun copyBlobsToFolder(blobIds: List<Long>, folderId: Long?): Int = withContext(Dispatchers.IO) {
+        if (blobIds.isEmpty()) return@withContext 0
+        val rows = dao.getByIds(blobIds)
+        var created = 0
+        for (row in rows) {
+            if (row.folderId == folderId) continue
+            dao.insert(
+                row.copy(
+                    id = 0,
+                    folderId = folderId,
+                    createdAt = row.createdAt,
+                ),
+            )
+            created++
+        }
+        Timber.i("blossom library: copied %d file(s) into folder %s", created, folderId)
+        created
+    }
 
     /**
      * Prepares [uri], uploads it to Blossom and records the result.
@@ -67,6 +165,7 @@ class BlossomLibrary @Inject constructor(
         uri: Uri,
         kind: UploadKind,
         server: String?,
+        folderId: Long? = null,
     ): BlossomBlobEntity = withContext(Dispatchers.IO) {
         val signer = signerFactory.forActiveAccount()
             ?: error("no active account — add one first")
@@ -123,6 +222,7 @@ class BlossomLibrary @Inject constructor(
                 size = prepared.file.length(),
                 extension = extension,
                 createdAt = System.currentTimeMillis(),
+                folderId = folderId,
             )
             val id = dao.insert(blob)
             Timber.i("blossom library: recorded %s (%d bytes) -> %s", blob.name, blob.size, blob.server)
@@ -145,6 +245,7 @@ class BlossomLibrary @Inject constructor(
         mime: String,
         extension: String,
         preferredServer: String?,
+        folderId: Long? = null,
     ): BlossomBlobEntity = withContext(Dispatchers.IO) {
         val signer = signerFactory.forActiveAccount()
             ?: error("no active account — add one first")
@@ -171,6 +272,7 @@ class BlossomLibrary @Inject constructor(
             size = file.length(),
             extension = resolvedExt,
             createdAt = System.currentTimeMillis(),
+            folderId = folderId,
         )
         val id = dao.insert(blob)
         Timber.i("blossom library: recorded downloaded media %s (%d bytes) -> %s", blob.name, blob.size, blob.server)
@@ -226,6 +328,7 @@ class BlossomLibrary @Inject constructor(
     suspend fun addExternalLink(
         rawUrl: String,
         customName: String? = null,
+        folderId: Long? = null,
     ): BlossomBlobEntity = withContext(Dispatchers.IO) {
         val account = accountRepository.activeAccount.first()
             ?: error("no active account — add one first")
@@ -281,6 +384,7 @@ class BlossomLibrary @Inject constructor(
             size = sizeBytes,
             extension = extension,
             createdAt = System.currentTimeMillis(),
+            folderId = folderId,
         )
         val id = dao.insert(blob)
         Timber.i("blossom library: added external link %s (%s, %d bytes)", blob.name, blob.mime, blob.size)
@@ -327,6 +431,17 @@ class BlossomLibrary @Inject constructor(
         return "${kind.id}-${System.currentTimeMillis()}.$suffix"
     }
 
+    /** Folder names: trimmed, control chars stripped, capped — never blank. */
+    private fun sanitizeFolderName(rawName: String): String {
+        val cleaned = rawName
+            .replace(Regex("[\\u0000-\\u001F]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(MAX_FOLDER_NAME_LEN)
+        require(cleaned.isNotBlank()) { "folder name cannot be blank" }
+        return cleaned
+    }
+
     private fun sanitizeFileName(name: String): String = name
         .substringAfterLast('/')
         .substringAfterLast('\\')
@@ -337,6 +452,10 @@ class BlossomLibrary @Inject constructor(
     private fun sha256FromUrl(url: String): String? {
         val segment = url.substringAfterLast('/').substringBefore('?').substringBefore('.')
         return segment.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
+    }
+
+    private companion object {
+        const val MAX_FOLDER_NAME_LEN = 64
     }
 
     /** The server that actually accepted the upload (failover may differ). */

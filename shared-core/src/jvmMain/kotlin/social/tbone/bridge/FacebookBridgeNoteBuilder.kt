@@ -24,13 +24,13 @@ import social.tbone.nostr.UnsignedEvent
 object FacebookBridgeNoteBuilder {
 
     private val HASHTAG_REGEX = Regex("""(?:^|\s)#([A-Za-z0-9_]{2,50})""")
-    private const val MAX_BACKDATE_SEC = 24L * 3600L
 
     fun buildNote(
         pubkey: String,
         post: FacebookPostData,
         uploadedMedia: List<UploadedBridgeMedia>,
         includeSourceLink: Boolean = false,
+        timestampMode: BridgeTimestampMode = BridgeTimestampMode.BRIDGED_TIME,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): UnsignedEvent {
         val parts = mutableListOf<String>()
@@ -93,12 +93,10 @@ object FacebookBridgeNoteBuilder {
             }
         }
 
-        // Preserve exact Facebook timestamp for fresh posts within the last 24h
-        // so relays accept the event while chronological order is maintained.
-        val createdAt = when {
-            post.createdAtSec in (nowSec - MAX_BACKDATE_SEC)..nowSec -> post.createdAtSec
-            else -> nowSec
-        }
+        // Timestamp: the bridge's configured mode decides — "time bridged"
+        // (default) stamps nowSec, "matched original time" keeps the source
+        // platform's publication time with a sanity fallback to nowSec.
+        val createdAt = timestampMode.resolveCreatedAt(post.createdAtSec, nowSec)
 
         return UnsignedEvent(
             pubkey = pubkey,
@@ -120,6 +118,7 @@ object FacebookBridgeNoteBuilder {
         comment: FacebookPinnedCommentData,
         uploadedMedia: List<UploadedBridgeMedia>,
         relayHint: String = "",
+        timestampMode: BridgeTimestampMode = BridgeTimestampMode.BRIDGED_TIME,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): UnsignedEvent {
         val parts = mutableListOf<String>()
@@ -174,10 +173,7 @@ object FacebookBridgeNoteBuilder {
             }
         }
 
-        val candidateTime = when {
-            comment.createdAtSec in (nowSec - MAX_BACKDATE_SEC)..nowSec -> comment.createdAtSec
-            else -> nowSec
-        }
+        val candidateTime = timestampMode.resolveCreatedAt(comment.createdAtSec, nowSec)
         val minReplyTime = (parentCreatedAtSec + 1L).coerceAtMost(nowSec)
         val createdAt = maxOf(candidateTime, minReplyTime)
 
@@ -209,6 +205,7 @@ object FacebookBridgeNoteBuilder {
         post: FacebookPostData,
         uploadedMedia: List<UploadedBridgeMedia> = emptyList(),
         includeSourceLink: Boolean = false,
+        timestampMode: BridgeTimestampMode = BridgeTimestampMode.BRIDGED_TIME,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): UnsignedEvent {
         val body = post.longFormBody?.trim().orEmpty()
@@ -231,8 +228,9 @@ object FacebookBridgeNoteBuilder {
         post.longFormSummary?.trim()?.takeIf { it.isNotEmpty() && it != body }?.let { summary ->
             tags += JsonArray(listOf(JsonPrimitive("summary"), JsonPrimitive(summary)))
         }
-        // NIP-23 wants the *original* publication time; the event's own createdAt is
-        // kept inside the relay-accepted window below.
+        // NIP-23 wants the *original* publication time in `published_at`
+        // regardless of mode; the event's own createdAt follows the bridge's
+        // timestamp mode (bridge time by default, matched time when chosen).
         if (post.createdAtSec > 0L) {
             tags += JsonArray(
                 listOf(JsonPrimitive("published_at"), JsonPrimitive(post.createdAtSec.toString())),
@@ -255,10 +253,7 @@ object FacebookBridgeNoteBuilder {
             }
         }
 
-        val createdAt = when {
-            post.createdAtSec in (nowSec - MAX_BACKDATE_SEC)..nowSec -> post.createdAtSec
-            else -> nowSec
-        }
+        val createdAt = timestampMode.resolveCreatedAt(post.createdAtSec, nowSec)
 
         return UnsignedEvent(
             pubkey = pubkey,

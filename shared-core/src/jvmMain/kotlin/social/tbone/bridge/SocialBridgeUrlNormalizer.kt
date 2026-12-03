@@ -4,8 +4,12 @@ import java.net.URI
 
 /**
  * Normalizes user-entered handles and profile/channel URLs across all supported
- * [BridgePlatform]s (`FACEBOOK`, `BLUESKY`, `SUBSTACK`, `MYSPACE`, `TELEGRAM`),
- * and auto-detects the platform when a user pastes a full URL.
+ * [BridgePlatform]s (`FACEBOOK`, `BLUESKY`, `SUBSTACK`, `MYSPACE`, `TELEGRAM`,
+ * `HARBOR`), and auto-detects the platform when a user pastes a full URL.
+ *
+ * Harbor (FUTO's Polycentric-Protocol network) has no handle system: an
+ * identity is a 64-hex SHA-256 key that lives on a server the user chooses, so
+ * its canonical form is `"<server-url>|<64-hex identity>"`.
  *
  * Mastodon / Fediverse detection was removed in 0.8.4 along with the platform
  * itself; the `@user@host` and `https://host/@user` shapes stay recognised as
@@ -27,6 +31,8 @@ object SocialBridgeUrlNormalizer {
         val lower = trimmed.lowercase()
 
         return when {
+            // A bare 64-hex string can only be a Harbor identity key.
+            HARBOR_IDENTITY_REGEX.matches(lower) -> BridgePlatform.HARBOR
             lower.contains("facebook.com/") || lower.contains("fb.com/") || lower.contains("fb.me/") ->
                 BridgePlatform.FACEBOOK
             lower.contains("bsky.app/") || lower.endsWith(".bsky.social") || lower.startsWith("did:plc:") || lower.startsWith("did:web:") ->
@@ -51,6 +57,7 @@ object SocialBridgeUrlNormalizer {
         BridgePlatform.SUBSTACK -> normalizeSubstackPublication(rawInput)
         BridgePlatform.MYSPACE -> normalizeMySpaceProfile(rawInput)
         BridgePlatform.TELEGRAM -> normalizeTelegramChannel(rawInput)?.let { "https://t.me/s/$it" }
+        BridgePlatform.HARBOR -> normalizeHarbor(rawInput)
     }
 
     /** Extracts a compact display handle (without platform prefix) for UI cards. */
@@ -60,6 +67,7 @@ object SocialBridgeUrlNormalizer {
         BridgePlatform.SUBSTACK -> SubstackBridgeParser.publicationName(canonicalUrl)
         BridgePlatform.MYSPACE -> canonicalUrl.trimEnd('/').substringAfterLast('/').ifBlank { canonicalUrl }
         BridgePlatform.TELEGRAM -> normalizeTelegramChannel(canonicalUrl) ?: canonicalUrl
+        BridgePlatform.HARBOR -> harborDisplayHandle(canonicalUrl)
     }
 
     // ── Bluesky ──────────────────────────────────────────────────────────────
@@ -216,4 +224,75 @@ object SocialBridgeUrlNormalizer {
         if (!Regex("""^[a-zA-Z][a-zA-Z0-9_]{3,31}$""").matches(s)) return null
         return s
     }
+
+    // ── Harbor (FUTO — Polycentric Protocol) ────────────────────────────────
+
+    /**
+     * A parsed Harbor bridge target: the gRPC server base URL and the
+     * 64-hex identity key that owns the feed.
+     */
+    data class HarborTarget(val serverUrl: String, val identity: String) {
+        /** Canonical storage form: `"<serverUrl>|<identity>"`. */
+        fun canonical(): String = "$serverUrl|$identity"
+    }
+
+    /**
+     * Normalizes Harbor input into `"<server-url>|<64-hex identity>"`, or
+     * returns null.
+     *
+     * Accepted shapes:
+     *  - `server|identity` (the canonical form itself)
+     *  - `server identity` / `server<TAB>identity` / two lines
+     *  - a bare 64-hex identity is NOT enough — the server is required.
+     */
+    fun normalizeHarbor(rawInput: String): String? {
+        val parts = rawInput.trim()
+            .split('|', '\n', '\t')
+            .flatMap { it.split(' ') }
+            .filter { it.isNotBlank() }
+        if (parts.size != 2) return null
+        val server = normalizeHarborServer(parts[0]) ?: return null
+        val identity = parts[1].trim().lowercase()
+        if (!HARBOR_IDENTITY_REGEX.matches(identity)) return null
+        return HarborTarget(server, identity).canonical()
+    }
+
+    /**
+     * Normalizes a Harbor server base URL: `host`, `host:port`,
+     * `https://host[:port]` → `scheme://host[:port]` (scheme defaults to
+     * https; an explicit http:// is honoured for self-hosted/LAN servers).
+     * Trailing paths are rejected — the identity travels after the `|`, not
+     * in the URL.
+     */
+    fun normalizeHarborServer(rawInput: String): String? {
+        var s = rawInput.trim().trimEnd('/')
+        if (s.isEmpty()) return null
+        if (!s.contains("://")) s = "https://$s"
+        val uri = runCatching { URI(s) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: "https"
+        if (!uri.path.orEmpty().trim('/').isEmpty()) return null
+        val portPart = if (uri.port > 0) ":${uri.port}" else ""
+        return "$scheme://$host$portPart"
+    }
+
+    /** Parses a stored `"<serverUrl>|<identity>"` canonical form. */
+    fun parseHarborCanonical(canonicalUrl: String): HarborTarget? {
+        val idx = canonicalUrl.lastIndexOf('|')
+        if (idx <= 0 || idx == canonicalUrl.length - 1) return null
+        val server = canonicalUrl.substring(0, idx)
+        val identity = canonicalUrl.substring(idx + 1).trim().lowercase()
+        if (!HARBOR_IDENTITY_REGEX.matches(identity)) return null
+        val normalizedServer = normalizeHarborServer(server) ?: return null
+        return HarborTarget(normalizedServer, identity)
+    }
+
+    /** `host/abcd1234…` — compact, unambiguous handle for bridge cards. */
+    fun harborDisplayHandle(canonicalUrl: String): String {
+        val target = parseHarborCanonical(canonicalUrl) ?: return canonicalUrl
+        val host = runCatching { URI(target.serverUrl).host }.getOrNull() ?: target.serverUrl
+        return "$host/${target.identity.take(8)}…"
+    }
+
+    private val HARBOR_IDENTITY_REGEX = Regex("[0-9a-f]{64}")
 }

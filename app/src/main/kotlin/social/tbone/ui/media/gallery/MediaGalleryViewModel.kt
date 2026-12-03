@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.tbone.db.BlossomBlobEntity
+import social.tbone.db.MediaFolderEntity
 import social.tbone.media.BlossomLibrary
 import social.tbone.media.LinkedAudioFormat
 import social.tbone.media.LinkedAudioQuality
@@ -31,10 +32,12 @@ import social.tbone.media.LinkedVideoQuality
 import social.tbone.media.MediaLayout
 import social.tbone.media.MediaSort
 import social.tbone.media.MediaSorter
+import social.tbone.media.MediaThumbnailRepository
 import social.tbone.media.SharedLinkBus
 import social.tbone.media.UploadKind
 import social.tbone.media.blossom.BlossomServerUrl
 import social.tbone.settings.AppSettings
+import java.io.File
 import javax.inject.Inject
 
 /** UI state for the "Download Linked Media → Blossom" sheet inside the MEDIA tab. */
@@ -61,6 +64,10 @@ data class MediaUiState(
     val sort: MediaSort = MediaSort.DATE,
     val descending: Boolean = true,
     val layout: MediaLayout = MediaLayout.GRID,
+    /** The active account's media folders (local organising layer). */
+    val folders: List<MediaFolderEntity> = emptyList(),
+    /** Folder currently open; null = "all files". */
+    val currentFolderId: Long? = null,
     /** Enabled Blossom servers (the upload target list). */
     val servers: List<String> = emptyList(),
     /** Server chosen for the next upload; null = default, then random failover. */
@@ -78,9 +85,18 @@ data class MediaUiState(
     val message: String? = null,
     val messageIsError: Boolean = false,
 ) {
-    val totalBytes: Long get() = files.sumOf { it.size }
-    val serverCount: Int get() = files.map { it.server }.distinct().size
-    val isEmpty: Boolean get() = files.isEmpty()
+    /** Files in the folder currently open (or everything when "all files"). */
+    val visibleFiles: List<BlossomBlobEntity>
+        get() = if (currentFolderId == null) files else files.filter { it.folderId == currentFolderId }
+
+    val currentFolder: MediaFolderEntity?
+        get() = folders.firstOrNull { it.id == currentFolderId }
+
+    val totalBytes: Long get() = visibleFiles.sumOf { it.size }
+    val serverCount: Int get() = visibleFiles.map { it.server }.distinct().size
+    val isEmpty: Boolean get() = visibleFiles.isEmpty()
+    /** True when a folder is open but holds no files. */
+    val isCurrentFolderEmpty: Boolean get() = isEmpty && currentFolderId != null
 }
 
 /**
@@ -98,6 +114,7 @@ class MediaGalleryViewModel @Inject constructor(
     private val linkedDownloader: LinkedMediaDownloader,
     private val sharedLinkBus: SharedLinkBus,
     private val appSettings: AppSettings,
+    private val thumbnailRepository: MediaThumbnailRepository,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -106,6 +123,16 @@ class MediaGalleryViewModel @Inject constructor(
 
     private val _downloadState = MutableStateFlow(LinkedMediaUiState())
     val downloadState: StateFlow<LinkedMediaUiState> = _downloadState.asStateFlow()
+
+    /** Generated gallery thumbnails, keyed by blob row id. */
+    private val _thumbnails = MutableStateFlow<Map<Long, File>>(emptyMap())
+    val thumbnails: StateFlow<Map<Long, File>> = _thumbnails.asStateFlow()
+
+    /** Blob rows whose thumbnail generation failed — UI falls back per category. */
+    private val _thumbnailFailed = MutableStateFlow<Set<Long>>(emptySet())
+    val thumbnailFailed: StateFlow<Set<Long>> = _thumbnailFailed.asStateFlow()
+
+    private val thumbJobs = HashMap<Long, Job>()
 
     val pendingSharedUrl: StateFlow<String?> = sharedLinkBus.pendingUrl
 
@@ -119,21 +146,34 @@ class MediaGalleryViewModel @Inject constructor(
                 appSettings.mediaSort,
                 appSettings.mediaSortDescending,
                 appSettings.mediaLayout,
-            ) { files, sortId, descending, layoutId ->
+                library.folders,
+            ) { files, sortId, descending, layoutId, folders ->
                 val sort = MediaSort.fromId(sortId)
                 GalleryView(
                     files = MediaSorter.apply(files, sort, descending),
                     sort = sort,
                     descending = descending,
                     layout = MediaLayout.fromId(layoutId),
+                    folders = folders,
                 )
             }.collect { view ->
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    // If the open folder vanished (deleted elsewhere), fall back to "all files".
+                    val folderStillThere =
+                        state.currentFolderId == null ||
+                        view.folders.any { it.id == state.currentFolderId }
+                    // Drop thumbnail entries for rows that no longer exist.
+                    val liveIds = view.files.mapTo(HashSet()) { it.id }
+                    _thumbnails.update { thumbs ->
+                        if (thumbs.keys.all { it in liveIds }) thumbs else thumbs.filterKeys { it in liveIds }
+                    }
+                    state.copy(
                         files = view.files,
                         sort = view.sort,
                         descending = view.descending,
                         layout = view.layout,
+                        folders = view.folders,
+                        currentFolderId = state.currentFolderId?.takeIf { folderStillThere },
                     )
                 }
             }
@@ -207,7 +247,7 @@ class MediaGalleryViewModel @Inject constructor(
             var lastUrl: String? = null
             for (uri in uris) {
                 try {
-                    val blob = library.upload(uri, kind, server)
+                    val blob = library.upload(uri, kind, server, folderId = _uiState.value.currentFolderId)
                     lastUrl = blob.url
                     done += 1
                     _uiState.update { it.copy(uploadedInBatch = done) }
@@ -252,7 +292,7 @@ class MediaGalleryViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(addingLink = true, message = null, messageIsError = false) }
             runCatching {
-                library.addExternalLink(rawUrl, customName)
+                library.addExternalLink(rawUrl, customName, folderId = _uiState.value.currentFolderId)
             }.onSuccess { blob ->
                 _uiState.update {
                     it.copy(
@@ -488,6 +528,7 @@ class MediaGalleryViewModel @Inject constructor(
                     mime = downloaded.mime,
                     extension = downloaded.extension,
                     preferredServer = preferredServer,
+                    folderId = _uiState.value.currentFolderId,
                 )
                 copyToClipboard(blob.url)
 
@@ -555,6 +596,156 @@ class MediaGalleryViewModel @Inject constructor(
         }
     }
 
+    // ── Folders ──────────────────────────────────────────────────────────────
+
+    /** Opens a folder, or null for "all files". */
+    fun selectFolder(folderId: Long?) {
+        if (_uiState.value.currentFolderId == folderId) return
+        _uiState.update { it.copy(currentFolderId = folderId, message = null) }
+    }
+
+    /** Creates a folder and opens it. */
+    fun createFolder(rawName: String, onCreated: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { library.createFolder(rawName) }
+                .onSuccess { id ->
+                    _uiState.update {
+                        it.copy(
+                            currentFolderId = id,
+                            message = "folder \"${rawName.trim().take(64)}\" created",
+                            messageIsError = false,
+                        )
+                    }
+                    onCreated(id)
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            message = error.message ?: "could not create folder",
+                            messageIsError = true,
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Renames a folder; collisions surface as a message. */
+    fun renameFolder(folderId: Long, rawName: String) {
+        viewModelScope.launch {
+            runCatching { library.renameFolder(folderId, rawName) }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(message = error.message ?: "could not rename folder", messageIsError = true)
+                    }
+                }
+        }
+    }
+
+    /** Deletes a folder; its files return to "all files". Nothing is removed from servers. */
+    fun deleteFolder(folderId: Long) {
+        viewModelScope.launch {
+            val name = _uiState.value.folders.firstOrNull { it.id == folderId }?.name
+            runCatching { library.deleteFolder(folderId) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            currentFolderId = if (it.currentFolderId == folderId) null else it.currentFolderId,
+                            message = "folder \"${name ?: ""}\" deleted · its files are back under all files",
+                            messageIsError = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(message = error.message ?: "could not delete folder", messageIsError = true)
+                    }
+                }
+        }
+    }
+
+    /** Moves a file into [folderId] (null = "all files", unfiled). */
+    fun moveBlobToFolder(blob: BlossomBlobEntity, folderId: Long?) {
+        if (blob.folderId == folderId) {
+            _uiState.update { it.copy(message = "already there", messageIsError = false) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { library.moveBlobs(listOf(blob.id), folderId) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(message = "moved ${blob.name} → ${folderLabel(folderId)}", messageIsError = false)
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(message = error.message ?: "could not move file", messageIsError = true)
+                    }
+                }
+        }
+    }
+
+    /** Copies a file into [folderId] — a second index row; the server copy is untouched. */
+    fun copyBlobToFolder(blob: BlossomBlobEntity, folderId: Long?) {
+        if (blob.folderId == folderId) {
+            _uiState.update { it.copy(message = "already in ${folderLabel(folderId)}", messageIsError = false) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { library.copyBlobsToFolder(listOf(blob.id), folderId) }
+                .onSuccess { created ->
+                    _uiState.update {
+                        it.copy(
+                            message = if (created > 0) {
+                                "copied ${blob.name} → ${folderLabel(folderId)}"
+                            } else {
+                                "already in ${folderLabel(folderId)}"
+                            },
+                            messageIsError = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(message = error.message ?: "could not copy file", messageIsError = true)
+                    }
+                }
+        }
+    }
+
+    private fun folderLabel(folderId: Long?): String {
+        if (folderId == null) return "all files"
+        return _uiState.value.folders.firstOrNull { it.id == folderId }?.name ?: "folder"
+    }
+
+    // ── Thumbnails ───────────────────────────────────────────────────────────
+
+    /**
+     * Asks for the gallery thumbnail of [blob] (tiny compressed image preview,
+     * first video frame). No-op when already cached or in flight; the result
+     * lands in [thumbnails].
+     */
+    fun requestThumbnail(blob: BlossomBlobEntity) {
+        if (!thumbnailRepository.isThumbSource(blob.mime, blob.name)) return
+        if (_thumbnails.value.containsKey(blob.id)) return
+        if (thumbJobs.containsKey(blob.id)) return
+        thumbnailRepository.cachedThumbnail(blob)?.let { cached ->
+            _thumbnails.update { it + (blob.id to cached) }
+            return
+        }
+        thumbJobs[blob.id] = viewModelScope.launch {
+            try {
+                val file = thumbnailRepository.getOrGenerate(blob)
+                if (file != null) {
+                    _thumbnails.update { it + (blob.id to file) }
+                } else {
+                    _thumbnailFailed.update { it + blob.id }
+                }
+            } finally {
+                thumbJobs.remove(blob.id)
+            }
+        }
+    }
+
     // ── internals ────────────────────────────────────────────────────────────
 
     private fun persistSort(sort: MediaSort, descending: Boolean) {
@@ -579,4 +770,5 @@ private data class GalleryView(
     val sort: MediaSort,
     val descending: Boolean,
     val layout: MediaLayout,
+    val folders: List<MediaFolderEntity>,
 )

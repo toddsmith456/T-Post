@@ -25,6 +25,9 @@ import javax.inject.Singleton
  *    (`/api/v1/archive`) as fallback; posts are parsed as NIP-23 long-form articles
  *  - [BridgePlatform.MYSPACE]: public profile HTML + hydration payload
  *  - [BridgePlatform.TELEGRAM]: static HTML preview (`https://t.me/s/<channel>`)
+ *  - [BridgePlatform.HARBOR]: FUTO Harbor over gRPC — `FeedsService.GetIdentityFeed`
+ *    for posts, `ProfileService.GetProfile` for name/bio/avatar, `ServerService.GetInfo`
+ *    for the blob CDN base; images resolve to `GET /blob/{sha256}`
  *
  * Mastodon / Fediverse was removed in 0.8.4; see [BridgePlatform.RETIRED_IDS].
  */
@@ -56,6 +59,7 @@ class SocialBridgeFetcher @Inject constructor(
         BridgePlatform.SUBSTACK -> fetchSubstack(canonicalUrl)
         BridgePlatform.MYSPACE -> fetchMySpace(canonicalUrl)
         BridgePlatform.TELEGRAM -> fetchTelegram(canonicalUrl)
+        BridgePlatform.HARBOR -> fetchHarbor(canonicalUrl)
     }
 
     suspend fun fetchPinnedCommentForPost(
@@ -76,6 +80,7 @@ class SocialBridgeFetcher @Inject constructor(
         BridgePlatform.SUBSTACK,
         BridgePlatform.MYSPACE,
         BridgePlatform.TELEGRAM,
+        BridgePlatform.HARBOR,
         -> null
     }
 
@@ -205,6 +210,77 @@ class SocialBridgeFetcher @Inject constructor(
         )
         TelegramBridgeParser.parseChannelHtml(html, channel)
             ?: throw IOException("Could not read public Telegram channel @$channel. Make sure it is a public channel (not a private group).")
+    }
+
+    // ── Harbor (FUTO — Polycentric Protocol) ─────────────────────────────────
+
+    /**
+     * Fetches a Harbor identity: profile (best effort) plus the identity feed.
+     *
+     * The canonical form is `"<server-url>|<64-hex identity>"` (see
+     * [SocialBridgeUrlNormalizer.parseHarborCanonical]). The feed call is the
+     * one that must succeed; a missing profile or CDN just degrades the bridge
+     * (identity-prefixed name, server URL used for blob resolution).
+     */
+    private suspend fun fetchHarbor(canonicalUrl: String): FacebookProfileData = withContext(Dispatchers.IO) {
+        val harbor = SocialBridgeUrlNormalizer.parseHarborCanonical(canonicalUrl)
+            ?: throw IOException(
+                "Invalid Harbor target. Expected \"server URL|64-hex identity key\" " +
+                    "(e.g. https://harbor.example.com|${"0".repeat(64)}).",
+            )
+        val grpc = HarborGrpcClient(httpClient())
+
+        // CDN base for blob URLs — best effort; falls back to the server URL.
+        val cdnUrl = runCatching {
+            val info = grpc.unary(
+                harbor.serverUrl,
+                HarborBridgeParser.METHOD_GET_SERVER_INFO,
+                HarborBridgeParser.encodeGetServerInfoRequest(),
+            )
+            HarborBridgeParser.decodeServerInfoCdnUrl(info)
+        }.onFailure {
+            TLog.w(it, "social-bridge: Harbor GetInfo failed for %s — using server URL for blobs", harbor.serverUrl)
+        }.getOrNull()
+
+        // Profile — best effort (name/bio/avatar/banner).
+        val profile = runCatching {
+            val bytes = grpc.unary(
+                harbor.serverUrl,
+                HarborBridgeParser.METHOD_GET_PROFILE,
+                HarborBridgeParser.encodeGetProfileRequest(harbor.identity),
+            )
+            HarborBridgeParser.decodeProfileResponse(bytes, harbor.serverUrl, cdnUrl)
+        }.onFailure {
+            TLog.w(it, "social-bridge: Harbor GetProfile failed for %s…", harbor.identity.take(12))
+        }.getOrNull()
+
+        // The feed — this is the part that has to work.
+        val feedBytes = grpc.unary(
+            harbor.serverUrl,
+            HarborBridgeParser.METHOD_GET_IDENTITY_FEED,
+            HarborBridgeParser.encodeGetIdentityFeedRequest(harbor.identity),
+        )
+        val feedPosts = HarborBridgeParser.decodeFeedResponse(feedBytes, harbor.serverUrl, cdnUrl)
+
+        if (feedPosts.isEmpty() && profile == null) {
+            throw IOException(
+                "Could not read any Harbor data from ${harbor.serverUrl} for identity " +
+                    "${harbor.identity.take(12)}…. Check the server URL (a Polycentric v2 gRPC " +
+                    "endpoint is expected) and the 64-hex identity key.",
+            )
+        }
+
+        val nowSec = System.currentTimeMillis() / 1000L
+        FacebookProfileData(
+            canonicalUrl = harbor.canonical(),
+            pageId = harbor.identity,
+            name = profile?.name?.takeIf { it.isNotBlank() }
+                ?: "harbor:${harbor.identity.take(8)}",
+            bio = profile?.description.orEmpty(),
+            avatarUrl = profile?.avatarUrl,
+            bannerUrl = profile?.bannerUrl,
+            posts = HarborBridgeParser.toBridgePosts(feedPosts, nowSec),
+        )
     }
 
     // ── Shared HTTP helper ───────────────────────────────────────────────────

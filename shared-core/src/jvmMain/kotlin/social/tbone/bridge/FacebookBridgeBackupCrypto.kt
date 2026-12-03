@@ -59,6 +59,8 @@ data class ExportedBridgeConfig(
     val enabled: Boolean = true,
     val includeSourceLink: Boolean = false,
     val bridgePinnedComments: Boolean = true,
+    /** [BridgeTimestampMode.id] — how bridged notes are timestamped ("bridged" default). */
+    val timestampMode: String = BridgeTimestampMode.BRIDGED_TIME.id,
     val createdAt: Long,
     val lastSyncAt: Long? = null,
     val lastStatus: String? = null,

@@ -22,13 +22,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DecoyNoteFolderEntity::class,
         DecoyNoteAttachmentEntity::class,
         BlossomBlobEntity::class,
+        MediaFolderEntity::class,
         FacebookBridgeEntity::class,
         FacebookBridgedPostEntity::class,
         ScheduledNoteEntity::class,
         OutboxPostEntity::class,
         OutboxAttachmentEntity::class,
     ],
-    version = 23,
+    version = 24,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -45,6 +46,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun decoyNoteFolderDao(): DecoyNoteFolderDao
     abstract fun decoyNoteAttachmentDao(): DecoyNoteAttachmentDao
     abstract fun blossomBlobDao(): BlossomBlobDao
+    abstract fun mediaFolderDao(): MediaFolderDao
     abstract fun facebookBridgeDao(): FacebookBridgeDao
     abstract fun scheduledNoteDao(): ScheduledNoteDao
 
@@ -427,6 +429,35 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS `index_scheduled_notes_accountPubkey` " +
                         "ON `scheduled_notes` (`accountPubkey`)"
                 )
+            }
+        }
+
+        /**
+         * v24 — per-bridge timestamp mode, media folders and gallery folders:
+         *  - `fb_bridges.timestampMode`: how social bridges stamp bridged notes
+         *    ('bridged' = time bridged, default; 'matched' = original post time)
+         *  - `media_folders`: user-created gallery folders (local organising
+         *    layer; bytes on Blossom servers never move)
+         *  - `blossom_blobs.folderId`: which folder an index row is filed under
+         *    (NULL = not filed, i.e. visible under "all files")
+         */
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `fb_bridges` ADD COLUMN `timestampMode` TEXT NOT NULL DEFAULT 'bridged'"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `media_folders` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`accountPubkey` TEXT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_media_folders_accountPubkey_name` " +
+                        "ON `media_folders` (`accountPubkey`, `name`)"
+                )
+                db.execSQL("ALTER TABLE `blossom_blobs` ADD COLUMN `folderId` INTEGER")
             }
         }
     }

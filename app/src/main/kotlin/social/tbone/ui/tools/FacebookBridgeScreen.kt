@@ -74,6 +74,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import social.tbone.bridge.BridgeInitialBackfill
 import social.tbone.bridge.BridgePlatform
+import social.tbone.bridge.BridgeTimestampMode
 import social.tbone.bridge.FacebookBridgeAlarmScheduler
 import social.tbone.bridge.FacebookBridgeBackupCrypto
 import social.tbone.bridge.SocialBridgeUrlNormalizer
@@ -373,6 +374,7 @@ fun FacebookBridgeScreen(
                         },
                         onTogglePinnedComments = { viewModel.setBridgePinnedComments(bridge.id, it) },
                         onToggleSourceLink = { viewModel.setIncludeSourceLink(bridge.id, it) },
+                        onToggleTimestampMode = { mode -> viewModel.setTimestampMode(bridge.id, mode) },
                         onExport = {
                             viewModel.clearBackupDialogError()
                             exportingBridge = bridge
@@ -391,7 +393,7 @@ fun FacebookBridgeScreen(
             creationStepLabel = state.creationStep?.label,
             error = state.error,
             onDismiss = { if (!state.creating) showAddDialog = false },
-            onCreate = { platform, input, intervalMinutes, backfill, includeLink, bridgePinned ->
+            onCreate = { platform, input, intervalMinutes, backfill, includeLink, bridgePinned, stampMode ->
                 viewModel.createBridge(
                     platform = platform,
                     rawProfileInput = input,
@@ -399,6 +401,7 @@ fun FacebookBridgeScreen(
                     initialBackfill = backfill,
                     includeSourceLink = includeLink,
                     bridgePinnedComments = bridgePinned,
+                    timestampMode = stampMode,
                     onCreated = { showAddDialog = false },
                 )
             },
@@ -561,6 +564,7 @@ private fun BridgeCard(
     onToggleHistory: () -> Unit,
     onTogglePinnedComments: (Boolean) -> Unit,
     onToggleSourceLink: (Boolean) -> Unit,
+    onToggleTimestampMode: (BridgeTimestampMode) -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -808,6 +812,22 @@ private fun BridgeCard(
                 label = if (bridge.includeSourceLink) "LINK: ON" else "LINK: OFF",
                 onClick = { onToggleSourceLink(!bridge.includeSourceLink) },
             )
+            // Timestamp mode: "TIME: BRIDGED" stamps notes with the bridge time
+            // (default); tapping flips to "TIME: MATCHED", which stamps the
+            // original post time reported by the source platform.
+            val stampMode = BridgeTimestampMode.fromId(bridge.timestampMode)
+            ActionPill(
+                label = "TIME: ${stampMode.shortLabel}",
+                onClick = {
+                    onToggleTimestampMode(
+                        if (stampMode == BridgeTimestampMode.BRIDGED_TIME) {
+                            BridgeTimestampMode.MATCHED_TIME
+                        } else {
+                            BridgeTimestampMode.BRIDGED_TIME
+                        },
+                    )
+                },
+            )
             ActionPill(
                 label = "DELETE",
                 danger = true,
@@ -927,10 +947,12 @@ private fun AddBridgeDialog(
     creationStepLabel: String?,
     error: String?,
     onDismiss: () -> Unit,
-    onCreate: (BridgePlatform, String, Int, BridgeInitialBackfill, Boolean, Boolean) -> Unit,
+    onCreate: (BridgePlatform, String, Int, BridgeInitialBackfill, Boolean, Boolean, BridgeTimestampMode) -> Unit,
 ) {
     var selectedPlatform by remember { mutableStateOf(BridgePlatform.FACEBOOK) }
     var profileInput by remember { mutableStateOf("") }
+    var harborIdentity by remember { mutableStateOf("") }
+    var timestampMode by remember { mutableStateOf(BridgeTimestampMode.BRIDGED_TIME) }
     var selectedInterval by remember { mutableIntStateOf(60) }
     var useCustomInterval by remember { mutableStateOf(false) }
     var customMinutesText by remember { mutableStateOf("45") }
@@ -995,6 +1017,27 @@ private fun AddBridgeDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                // Harbor identities are 64-hex keys that live on a server the
+                // user picks, so the dialog asks for both halves explicitly.
+                if (selectedPlatform == BridgePlatform.HARBOR) {
+                    OutlinedTextField(
+                        value = harborIdentity,
+                        onValueChange = { next ->
+                            harborIdentity = next.trim().filter { it.isLetterOrDigit() }.take(64)
+                        },
+                        enabled = !creating,
+                        singleLine = true,
+                        label = { Text("Harbor identity key (64-hex)") },
+                        placeholder = { Text("from your Harbor app → settings → identity") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Bridged posts come from this server + identity pair over the " +
+                            "Polycentric Protocol (gRPC). Nothing else about the account is read.",
+                        style = BonyType.caption.copy(color = BonyColors.TextMute),
+                    )
+                }
+
                 Text(
                     text = "alarm wakeup interval",
                     style = BonyType.caption.copy(color = BonyColors.TextMute),
@@ -1056,6 +1099,39 @@ private fun AddBridgeDialog(
                         )
                     }
                 }
+
+                Text(
+                    text = "timestamp for bridged notes",
+                    style = BonyType.caption.copy(color = BonyColors.TextMute),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BridgeTimestampMode.entries.forEach { mode ->
+                        ChoiceChip(
+                            label = if (mode == BridgeTimestampMode.BRIDGED_TIME) {
+                                "time bridged (default)"
+                            } else {
+                                "matched original time"
+                            },
+                            selected = timestampMode == mode,
+                            enabled = !creating,
+                            onClick = { timestampMode = mode },
+                        )
+                    }
+                }
+                Text(
+                    text = if (timestampMode == BridgeTimestampMode.BRIDGED_TIME) {
+                        "Notes are stamped with the time T-Post bridges them — always relay-safe."
+                    } else {
+                        "Notes keep the post's original publication time from the source platform; " +
+                            "posts with a missing or impossible timestamp fall back to bridge time."
+                    },
+                    style = BonyType.caption.copy(color = BonyColors.TextMute),
+                )
 
                 Row(
                     modifier = Modifier
@@ -1122,16 +1198,32 @@ private fun AddBridgeDialog(
             }
         },
         confirmButton = {
+            val harborSelected = selectedPlatform == BridgePlatform.HARBOR
+            val submittedInput = if (harborSelected) {
+                "$profileInput|$harborIdentity"
+            } else {
+                profileInput
+            }
             TextButton(
-                enabled = !creating && profileInput.isNotBlank(),
+                enabled = !creating && profileInput.isNotBlank() &&
+                    (!harborSelected || harborIdentity.length == 64),
                 onClick = {
-                    onCreate(selectedPlatform, profileInput, resolvedInterval, backfill, includeSourceLink, bridgePinnedComments)
+                    onCreate(
+                        selectedPlatform, submittedInput, resolvedInterval, backfill,
+                        includeSourceLink, bridgePinnedComments, timestampMode,
+                    )
                 },
             ) {
                 Text(
                     text = if (creating) "CREATING…" else "CREATE BRIDGE",
                     style = BonyType.tag.copy(
-                        color = if (!creating && profileInput.isNotBlank()) BonyColors.Accent else BonyColors.TextMute,
+                        color = if (!creating && profileInput.isNotBlank() &&
+                            (selectedPlatform != BridgePlatform.HARBOR || harborIdentity.length == 64)
+                        ) {
+                            BonyColors.Accent
+                        } else {
+                            BonyColors.TextMute
+                        },
                     ),
                 )
             }

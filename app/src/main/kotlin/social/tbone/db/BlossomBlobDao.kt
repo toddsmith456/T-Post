@@ -26,6 +26,20 @@ interface BlossomBlobDao {
     @Insert
     suspend fun insert(blob: BlossomBlobEntity): Long
 
+    @Query("SELECT * FROM blossom_blobs WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<BlossomBlobEntity>
+
+    /** Files a set of index rows into [folderId] (null = not filed / "all files"). */
+    @Query("UPDATE blossom_blobs SET folderId = :folderId WHERE id IN (:ids)")
+    suspend fun setFolder(ids: List<Long>, folderId: Long?)
+
+    @Query("SELECT COUNT(*) FROM blossom_blobs WHERE folderId = :folderId")
+    suspend fun countInFolder(folderId: Long): Int
+
+    /** Sends every file of a (deleted) folder back to "all files". */
+    @Query("UPDATE blossom_blobs SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun unassignFolder(folderId: Long)
+
     @Query("DELETE FROM blossom_blobs WHERE id = :id")
     suspend fun deleteById(id: Long)
 

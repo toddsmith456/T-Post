@@ -5,6 +5,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import social.tbone.Tunables
 import social.tbone.bridge.BridgePlatform
+import social.tbone.bridge.BridgeTimestampMode
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -20,6 +21,13 @@ data class DesktopAccountRecord(
 )
 
 @Serializable
+data class DesktopMediaFolder(
+    val id: String,
+    val name: String,
+    val createdAtSec: Long = System.currentTimeMillis() / 1000L,
+)
+
+@Serializable
 data class DesktopBlossomBlob(
     val sha256: String,
     val url: String,
@@ -30,6 +38,7 @@ data class DesktopBlossomBlob(
     val mirrors: List<String> = emptyList(),
     val source: String = "LINKED",
     val addedAtSec: Long = System.currentTimeMillis() / 1000L,
+    val folderId: String? = null,
 )
 
 @Serializable
@@ -55,12 +64,14 @@ data class DesktopBridgeRecord(
     val enabled: Boolean = true,
     val includeSourceLink: Boolean = false,
     val pollIntervalMinutes: Int = 60,
+    val timestampMode: String = BridgeTimestampMode.BRIDGED_TIME.id,
     val createdAtSec: Long = System.currentTimeMillis() / 1000L,
     val lastSyncSec: Long? = null,
     val lastStatus: String? = null,
     val bridgedPosts: List<DesktopBridgedPostRecord> = emptyList(),
 ) {
     val platform: BridgePlatform get() = BridgePlatform.fromId(platformId)
+    val timestampModeEnum: BridgeTimestampMode get() = BridgeTimestampMode.fromId(timestampMode)
     val syncedPostCount: Int get() = bridgedPosts.size
 }
 
@@ -87,6 +98,27 @@ data class DesktopScheduledNoteRecord(
         const val STATUS_PUBLISHED = "PUBLISHED"
         const val STATUS_FAILED = "FAILED"
         const val STATUS_CANCELLED = "CANCELLED"
+    }
+}
+
+@Serializable
+data class DesktopOutboxPost(
+    val id: String,
+    val authorPubkeyHex: String,
+    val content: String,
+    val contentWarning: String = "",
+    val attachmentPaths: List<String> = emptyList(),
+    val status: String = STATUS_WAITING_NETWORK,
+    val publishedEventId: String? = null,
+    val lastError: String? = null,
+    val createdAtSec: Long = System.currentTimeMillis() / 1000L,
+) {
+    companion object {
+        const val STATUS_WAITING_NETWORK = "WAITING_NETWORK"
+        const val STATUS_UPLOADING = "UPLOADING"
+        const val STATUS_PUBLISHING = "PUBLISHING"
+        const val STATUS_SENT = "SENT"
+        const val STATUS_FAILED = "FAILED"
     }
 }
 
@@ -130,15 +162,17 @@ data class DesktopSecurityConfig(
 
 @Serializable
 data class DesktopAppStateData(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val activePubkeyHex: String? = null,
     val accounts: List<DesktopAccountRecord> = emptyList(),
     val relays: List<String> = Tunables.NEW_INSTALL_RELAYS,
     val blossomServers: List<String> = DEFAULT_BLOSSOM_SERVERS,
     val defaultBlossomServer: String = DEFAULT_BLOSSOM_SERVERS.first(),
+    val mediaFolders: List<DesktopMediaFolder> = emptyList(),
     val mediaBlobs: List<DesktopBlossomBlob> = emptyList(),
     val bridges: List<DesktopBridgeRecord> = emptyList(),
     val scheduledNotes: List<DesktopScheduledNoteRecord> = emptyList(),
+    val outboxPosts: List<DesktopOutboxPost> = emptyList(),
     val deadManSwitch: DesktopDeadManSwitchConfig = DesktopDeadManSwitchConfig(),
     val security: DesktopSecurityConfig = DesktopSecurityConfig(),
 ) {

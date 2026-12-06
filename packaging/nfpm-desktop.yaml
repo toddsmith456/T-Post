@@ -19,9 +19,11 @@ priority: "optional"
 maintainer: "T-Post Contributors <maintainers@tpost.social>"
 description: |
   T-Post — Privacy-first Nostr client for Desktop Linux
-  Features Blossom media management, unauthenticated Social Bridges
-  (Facebook, Bluesky, Mastodon, Telegram), Scheduled Notes, Dead Man's Switch,
-  local Tor proxy routing with kill-switch, and encrypted key vault storage.
+  Features Blossom media management with file-explorer Media folders, Linked Media
+  Downloader (1,750+ sites via yt-dlp + FFmpeg), Outbox queue with auto-retry,
+  unauthenticated Social Bridges (Facebook, Bluesky, Substack, MySpace, Telegram,
+  Harbor) with bridged/matched timestamp modes, Scheduled Notes with NIP-88 polls,
+  Dead Man's Switch, local Tor proxy routing with kill-switch, and encrypted key vault.
 vendor: "T-Post Contributors"
 homepage: "https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post"
 license: "GPL-3.0-or-later"

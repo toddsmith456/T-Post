@@ -31,8 +31,8 @@ object SocialBridgeUrlNormalizer {
         val lower = trimmed.lowercase()
 
         return when {
-            // A bare 64-hex string can only be a Harbor identity key.
-            HARBOR_IDENTITY_REGEX.matches(lower) -> BridgePlatform.HARBOR
+            // A bare 64-hex string or "<server>|<64-hex>" can only be a Harbor target.
+            HARBOR_IDENTITY_REGEX.matches(lower) || normalizeHarbor(trimmed) != null -> BridgePlatform.HARBOR
             lower.contains("facebook.com/") || lower.contains("fb.com/") || lower.contains("fb.me/") ->
                 BridgePlatform.FACEBOOK
             lower.contains("bsky.app/") || lower.endsWith(".bsky.social") || lower.startsWith("did:plc:") || lower.startsWith("did:web:") ->

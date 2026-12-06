@@ -44,6 +44,20 @@ class DesktopAppStateTest {
 
             val bridge = engine.addBridge("https://bsky.app/profile/alice.bsky.social")
             assertEquals(BridgePlatform.BLUESKY, bridge.platform)
+            assertEquals(social.tbone.bridge.BridgeTimestampMode.BRIDGED_TIME, bridge.timestampModeEnum)
+            engine.setBridgeTimestampMode(bridge.id, social.tbone.bridge.BridgeTimestampMode.MATCHED_TIME)
+            assertEquals(
+                social.tbone.bridge.BridgeTimestampMode.MATCHED_TIME,
+                ctrl.snapshot().bridges.first { it.id == bridge.id }.timestampModeEnum,
+            )
+
+            val folder = engine.createMediaFolder("Inbox")
+            engine.moveBlobToFolder(sha, fromFolderId = null, targetFolderId = folder.id)
+            assertEquals(folder.id, ctrl.snapshot().mediaBlobs.first { it.sha256 == sha }.folderId)
+
+            val outbox = engine.queueOutboxPost("Queued from desktop")
+            val sent = engine.sendOutboxPostNow(outbox.id)
+            assertEquals(social.tbone.platform.desktop.DesktopOutboxPost.STATUS_SENT, sent.status)
 
             val scheduled = engine.composeScheduledNote("Hello from T-Post Desktop #nostr", listOf(blob.url), "test")
             assertTrue(engine.publishScheduledNoteNow(scheduled.id).succeeded)

@@ -1,10 +1,14 @@
 name: Release APK Matrix
 
-# Push a version tag such as v0.6.1 to build and publish the complete Android
-# release matrix:
-#   - direct (universal + arm64-v8a + armeabi-v7a + x86_64 + x86)
-#   - optional slim R8-minified universal APK
-# See docs/RELEASE.md.
+# Push a version tag such as v0.8.14 to build and atomically publish:
+#   - Android direct arm64-v8a release APK (signed with release keystore)
+#   - Linux Desktop .deb (amd64 / arm64) and .rpm (x86_64 / aarch64)
+#   - Alpine Linux .apk (x86_64 / aarch64, pure-musl JVM)
+#   - Unified SHA256SUMS.txt
+#
+# Publish to Zapstore triggers via workflow_run after this workflow completes,
+# so publishing both Android and Linux assets in one GitHub Release prevents any
+# race between release creation and Zapstore indexing. See docs/RELEASE.md.
 
 on:
   push:
@@ -16,8 +20,10 @@ permissions:
   contents: write # needed to create the GitHub Release and upload its files
 
 jobs:
-  build-and-release:
+  build-android:
     runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
     steps:
       - name: Check out tag
         uses: actions/checkout@v4
@@ -29,9 +35,13 @@ jobs:
           ./scripts/no-webxdc-check.sh
 
       - name: Release version/tag gate (release aborts on mismatch)
+        id: version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: ./scripts/verify-release-version.sh
+        run: |
+          ./scripts/verify-release-version.sh
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\1/p' version.properties | head -n 1)"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -62,7 +72,6 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           chmod 600 "$RUNNER_TEMP/release.keystore"
           echo "path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
-          echo "present=true" >> "$GITHUB_OUTPUT"
 
       - name: Unit tests across flavors (release aborts on failure)
         env:
@@ -81,25 +90,104 @@ jobs:
           GRADLE_OPTS: -Xmx3g -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" -Dkotlin.daemon.jvmargs="-Xmx1536m"
         run: |
           set -euo pipefail
-          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\1/p' version.properties | head -n 1)"
+          VERSION_NAME="${{ steps.version.outputs.version_name }}"
           ./gradlew :app:assembleDirectRelease -x lintVitalDirectRelease -x lintVitalAnalyzeDirectRelease -x lintVitalReportDirectRelease --stacktrace --no-configuration-cache
-          mkdir -p dist
+          mkdir -p dist/android
           SRC="app/build/outputs/apk/direct/release/app-direct-arm64-v8a-release.apk"
           if [ ! -f "$SRC" ]; then
             SRC=$(find app/build/outputs/apk/direct/release -maxdepth 1 -name '*.apk' | head -n 1)
           fi
-          DST="dist/T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk"
+          DST="dist/android/T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk"
           cp "$SRC" "$DST"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           SIG_OUT="$("$TOOLS" verify --verbose --print-certs "$DST")"
           echo "$SIG_OUT" | grep -iq "$EXPECTED_CERT_SHA256" || { echo "$SIG_OUT"; exit 1; }
-          (cd dist && sha256sum "T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk" > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
 
-      - name: Release notes header
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android-assets
+          path: dist/android/T-Post-*.apk
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+
+      - name: Privacy, no-webxdc, and version gates
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          chmod +x gradlew scripts/*.sh packaging/bin/*.sh
+          ./scripts/privacy-check.sh
+          ./scripts/no-webxdc-check.sh
+          ./scripts/verify-release-version.sh
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Run :shared-core, :alpineApp, and :desktopApp tests
+        run: |
+          ./gradlew :shared-core:jvmTest :alpineApp:test :desktopApp:test --stacktrace --no-configuration-cache
+
+      - name: Install nfpm and rpm check tools
+        run: |
+          curl -sSL https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_Linux_x86_64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin nfpm
+          nfpm --version
+
+      - name: Build multi-arch .deb, .rpm, and Alpine .apk packages
+        run: |
+          bash scripts/package-linux.sh dist/linux
+          JAR=$(ls alpineApp/build/libs/tpost-alpine-*-all.jar | head -n 1)
+          if jar tf "$JAR" | grep -E '\.(so|dll|dylib|jnilib)$|skiko'; then
+            echo "Native library found inside Alpine pure-musl JAR!" >&2
+            exit 1
+          fi
+          bash scripts/verify-package-deps.sh dist/linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-assets
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.rpm
+            dist/linux/*.apk
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-android, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+
+      - name: Download Android assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-assets
+          path: dist
+
+      - name: Download Linux assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux-assets
+          path: dist
+
+      - name: Compute unified SHA256SUMS.txt and release notes
+        run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VERSION_NAME="${TAG#v}"
+          VERSION_NAME="${{ needs.build-android.outputs.version_name }}"
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\1/p' version.properties | head -n 1)"
+          fi
+          (cd dist && sha256sum "T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk" *.deb *.rpm tpost-alpine-*.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
           {
             echo "## T-Post ${TAG}"
             echo ""
@@ -109,6 +197,15 @@ jobs:
             echo ""
             echo "### Android Release Asset"
             echo "- \`T-Post-${VERSION_NAME}-direct-arm64-v8a-release.apk\` — modern 64-bit ARM phones (Obtainium / Zapstore default)."
+            echo ""
+            echo "### Linux Desktop & Alpine Packages"
+            echo "- \`tpost_${VERSION_NAME}_amd64.deb\` — Debian / Ubuntu (x86_64)"
+            echo "- \`tpost-${VERSION_NAME}-1.x86_64.rpm\` — Fedora / RHEL / openSUSE (x86_64)"
+            echo "- \`tpost_${VERSION_NAME}_arm64.deb\` — Debian / Ubuntu (arm64)"
+            echo "- \`tpost-${VERSION_NAME}-1.aarch64.rpm\` — Fedora / RHEL / openSUSE (aarch64)"
+            echo "- \`tpost-alpine-${VERSION_NAME}-r0.x86_64.apk\` / \`tpost-alpine-${VERSION_NAME}-r0.aarch64.apk\` — Alpine Linux (pure-musl JVM)"
+            echo ""
+            echo "### Checksums"
             echo "- \`SHA256SUMS.txt\` — verify with \`sha256sum -c SHA256SUMS.txt\`."
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
@@ -119,6 +216,9 @@ jobs:
           body_path: ${{ runner.temp }}/notes.md
           files: |
             dist/T-Post-*.apk
+            dist/*.deb
+            dist/*.rpm
+            dist/tpost-alpine-*.apk
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true

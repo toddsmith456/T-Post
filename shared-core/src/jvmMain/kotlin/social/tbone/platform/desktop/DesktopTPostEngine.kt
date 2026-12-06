@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import social.tbone.Tunables
 import social.tbone.bridge.BridgePlatform
+import social.tbone.bridge.BridgeTimestampMode
 import social.tbone.bridge.ExportedBridgeAccount
 import social.tbone.bridge.ExportedBridgeConfig
 import social.tbone.bridge.ExportedBridgedPost
@@ -54,6 +55,7 @@ data class DueWorkSummary(
     val triggeredDms: Boolean,
     val publishedDmsNotes: Int,
     val syncedBridges: Int,
+    val sentOutboxPosts: Int = 0,
 )
 
 class DesktopTPostEngine(
@@ -198,8 +200,129 @@ class DesktopTPostEngine(
         }
     }
 
-    fun addBlossomLink(rawUrl: String, customName: String? = null): DesktopBlossomBlob? {
+    // ── Media Folders & Blobs ────────────────────────────────────────────────
+
+    fun createMediaFolder(name: String): DesktopMediaFolder {
+        val cleaned = name.trim()
+        require(cleaned.isNotEmpty()) { "Folder name cannot be blank." }
+        var created: DesktopMediaFolder? = null
+        store.update { s ->
+            val existing = s.mediaFolders.firstOrNull { it.name.equals(cleaned, ignoreCase = true) }
+            if (existing != null) {
+                throw IllegalArgumentException("A folder named \"$cleaned\" already exists.")
+            }
+            val folder = DesktopMediaFolder(
+                id = UUID.randomUUID().toString().take(12),
+                name = cleaned,
+            )
+            created = folder
+            s.copy(mediaFolders = (s.mediaFolders + folder).sortedBy { it.name.lowercase() })
+        }
+        return created!!
+    }
+
+    fun renameMediaFolder(folderId: String, newName: String): DesktopMediaFolder {
+        val cleaned = newName.trim()
+        require(cleaned.isNotEmpty()) { "Folder name cannot be blank." }
+        var updated: DesktopMediaFolder? = null
+        store.update { s ->
+            val target = s.mediaFolders.firstOrNull { it.id == folderId }
+                ?: throw IllegalArgumentException("Folder not found.")
+            if (s.mediaFolders.any { it.id != folderId && it.name.equals(cleaned, ignoreCase = true) }) {
+                throw IllegalArgumentException("A folder named \"$cleaned\" already exists.")
+            }
+            val next = target.copy(name = cleaned)
+            updated = next
+            s.copy(
+                mediaFolders = s.mediaFolders.map { if (it.id == folderId) next else it }
+                    .sortedBy { it.name.lowercase() },
+            )
+        }
+        return updated!!
+    }
+
+    /** Deletes a folder and unassigns its files back to root (never deletes Blossom bytes). */
+    fun deleteMediaFolder(folderId: String): DesktopAppStateData = store.update { s ->
+        val rootUrls = s.mediaBlobs.filter { it.folderId == null }.map { it.url }.toMutableSet()
+        val updatedBlobs = s.mediaBlobs.mapNotNull { blob ->
+            if (blob.folderId != folderId) {
+                blob
+            } else if (blob.url in rootUrls) {
+                // Root already has a copy of this URL; drop the duplicate folder link cleanly.
+                null
+            } else {
+                rootUrls += blob.url
+                blob.copy(folderId = null)
+            }
+        }
+        s.copy(
+            mediaFolders = s.mediaFolders.filterNot { it.id == folderId },
+            mediaBlobs = updatedBlobs,
+        )
+    }
+
+    fun moveBlobToFolder(
+        sha256: String,
+        fromFolderId: String? = null,
+        targetFolderId: String?,
+    ): DesktopAppStateData = store.update { s ->
+        if (targetFolderId != null) {
+            require(s.mediaFolders.any { it.id == targetFolderId }) { "Target folder not found." }
+        }
+        val source = s.mediaBlobs.firstOrNull {
+            it.sha256.equals(sha256, ignoreCase = true) && it.folderId == fromFolderId
+        } ?: s.mediaBlobs.firstOrNull { it.sha256.equals(sha256, ignoreCase = true) }
+            ?: return@update s
+        if (source.folderId == targetFolderId) return@update s
+
+        val alreadyAtTarget = s.mediaBlobs.any {
+            it !== source && it.url == source.url && it.folderId == targetFolderId
+        }
+        val next = s.mediaBlobs.mapNotNull { blob ->
+            if (blob === source) {
+                if (alreadyAtTarget) null else blob.copy(folderId = targetFolderId)
+            } else {
+                blob
+            }
+        }
+        s.copy(mediaBlobs = next)
+    }
+
+    fun copyBlobToFolder(
+        sha256: String,
+        targetFolderId: String?,
+        sourceFolderId: String? = null,
+    ): Boolean {
+        var added = false
+        store.update { s ->
+            if (targetFolderId != null) {
+                require(s.mediaFolders.any { it.id == targetFolderId }) { "Target folder not found." }
+            }
+            val source = (sourceFolderId?.let { fid ->
+                s.mediaBlobs.firstOrNull { it.sha256.equals(sha256, ignoreCase = true) && it.folderId == fid }
+            } ?: s.mediaBlobs.firstOrNull { it.sha256.equals(sha256, ignoreCase = true) })
+                ?: return@update s
+            val duplicate = s.mediaBlobs.any {
+                it.url == source.url && it.folderId == targetFolderId
+            }
+            if (duplicate) return@update s
+            added = true
+            val copy = source.copy(
+                folderId = targetFolderId,
+                addedAtSec = System.currentTimeMillis() / 1000L,
+            )
+            s.copy(mediaBlobs = listOf(copy) + s.mediaBlobs)
+        }
+        return added
+    }
+
+    fun addBlossomLink(
+        rawUrl: String,
+        customName: String? = null,
+        folderId: String? = null,
+    ): DesktopBlossomBlob? {
         val parsed = BlossomLinkParser.parse(rawUrl, customName) ?: return null
+        val resolvedFolder = folderId?.takeIf { fid -> store.read().mediaFolders.any { it.id == fid } }
         val blob = DesktopBlossomBlob(
             sha256 = parsed.sha256,
             url = parsed.url,
@@ -207,9 +330,12 @@ class DesktopTPostEngine(
             filename = parsed.suggestedName,
             mime = parsed.guessedMime,
             source = "LINKED",
+            folderId = resolvedFolder,
         )
         store.update { s ->
-            val dedup = s.mediaBlobs.filterNot { it.sha256 == blob.sha256 && it.url == blob.url }
+            val dedup = s.mediaBlobs.filterNot {
+                it.sha256 == blob.sha256 && it.url == blob.url && it.folderId == blob.folderId
+            }
             s.copy(mediaBlobs = listOf(blob) + dedup)
         }
         return blob
@@ -218,9 +344,11 @@ class DesktopTPostEngine(
     suspend fun uploadFileToBlossom(
         file: File,
         preferredServer: String? = null,
+        folderId: String? = null,
     ): DesktopBlossomBlob = withContext(Dispatchers.IO) {
         require(file.exists() && file.isFile) { "File not found: ${file.path}" }
         val state = store.read()
+        val resolvedFolder = folderId?.takeIf { fid -> state.mediaFolders.any { it.id == fid } }
         val signer = ensureActiveSigner()
         val hash = BlossomClient.sha256Hex(file)
         val mime = FileKinds.mimeFor(null, file.name)
@@ -266,9 +394,12 @@ class DesktopTPostEngine(
                     mime = res.type?.takeIf { it.isNotBlank() } ?: mime,
                     sizeBytes = res.size?.takeIf { it > 0L } ?: file.length(),
                     source = "UPLOADED",
+                    folderId = resolvedFolder,
                 )
                 store.update { s ->
-                    val dedup = s.mediaBlobs.filterNot { it.sha256 == blob.sha256 }
+                    val dedup = s.mediaBlobs.filterNot {
+                        it.sha256 == blob.sha256 && it.folderId == blob.folderId
+                    }
                     s.copy(mediaBlobs = listOf(blob) + dedup)
                 }
                 return@withContext blob
@@ -305,6 +436,7 @@ class DesktopTPostEngine(
      */
     suspend fun downloadLinkedMediaAndUpload(
         request: LinkedMediaDownloadRequest,
+        folderId: String? = null,
         onStage: (LinkedMediaDownloadStage) -> Unit = {},
     ): DesktopBlossomBlob = withContext(Dispatchers.IO) {
         val state = store.read()
@@ -327,7 +459,7 @@ class DesktopTPostEngine(
                     server = request.targetBlossomServer,
                 ),
             )
-            val blob = uploadFileToBlossom(downloaded.file, request.targetBlossomServer)
+            val blob = uploadFileToBlossom(downloaded.file, request.targetBlossomServer, folderId = folderId)
             onStage(
                 LinkedMediaDownloadStage.Done(
                     blossomUrl = blob.url,
@@ -365,14 +497,20 @@ class DesktopTPostEngine(
         val mirrorUrl = res.url ?: BlossomServerUrl.blob(target, blob.sha256)
         val updated = blob.copy(mirrors = (blob.mirrors + mirrorUrl).distinct())
         store.update { s ->
-            s.copy(mediaBlobs = s.mediaBlobs.map { if (it.sha256 == blob.sha256) updated else it })
+            s.copy(mediaBlobs = s.mediaBlobs.map { if (it.sha256 == blob.sha256) it.copy(mirrors = updated.mirrors) else it })
         }
         return updated
     }
 
-    suspend fun deleteBlob(sha256: String, removeFromServer: Boolean = false): Boolean {
+    suspend fun deleteBlob(
+        sha256: String,
+        removeFromServer: Boolean = false,
+        folderId: String? = null,
+    ): Boolean {
         val state = store.read()
-        val blob = state.mediaBlobs.firstOrNull { it.sha256.equals(sha256, ignoreCase = true) } ?: return false
+        val blob = state.mediaBlobs.firstOrNull {
+            it.sha256.equals(sha256, ignoreCase = true) && (removeFromServer || folderId == null || it.folderId == folderId)
+        } ?: return false
         var remoteDeleted = false
         if (removeFromServer) {
             val signer = ensureActiveSigner()
@@ -394,13 +532,18 @@ class DesktopTPostEngine(
             }.getOrDefault(false)
         }
         store.update { s ->
-            s.copy(mediaBlobs = s.mediaBlobs.filterNot { it.sha256.equals(sha256, ignoreCase = true) })
+            s.copy(
+                mediaBlobs = s.mediaBlobs.filterNot {
+                    it.sha256.equals(sha256, ignoreCase = true) && (removeFromServer || it.folderId == folderId)
+                },
+            )
         }
         return !removeFromServer || remoteDeleted
     }
 
-    suspend fun syncBlossomList(serverUrlRaw: String? = null): Int {
+    suspend fun syncBlossomList(serverUrlRaw: String? = null, folderId: String? = null): Int {
         val state = store.read()
+        val resolvedFolder = folderId?.takeIf { fid -> state.mediaFolders.any { it.id == fid } }
         val signer = ensureActiveSigner()
         val server = BlossomServerUrl.normalize(serverUrlRaw ?: state.defaultBlossomServer)
             ?: throw IllegalArgumentException("Invalid Blossom server URL")
@@ -418,13 +561,15 @@ class DesktopTPostEngine(
         val remote = relayPublisher.listBlossomBlobs(server, signer.pubkey, authHeader, http)
         var added = 0
         store.update { s ->
-            val existing = s.mediaBlobs.associateBy { it.sha256 }.toMutableMap()
+            val knownShas = s.mediaBlobs.map { it.sha256.lowercase() }.toMutableSet()
+            val extra = mutableListOf<DesktopBlossomBlob>()
             for (r in remote) {
                 val sha = r.sha256?.lowercase()?.takeIf { it.isNotBlank() } ?: continue
                 val url = r.url?.takeIf { it.isNotBlank() } ?: BlossomServerUrl.blob(server, sha)
-                if (sha !in existing) {
+                if (sha !in knownShas) {
+                    knownShas += sha
                     val parsed = BlossomLinkParser.parse(url)
-                    existing[sha] = DesktopBlossomBlob(
+                    extra += DesktopBlossomBlob(
                         sha256 = sha,
                         url = url,
                         server = server,
@@ -432,23 +577,29 @@ class DesktopTPostEngine(
                         mime = r.type?.takeIf { it.isNotBlank() } ?: parsed?.guessedMime ?: "application/octet-stream",
                         sizeBytes = r.size ?: 0L,
                         source = "SYNCED",
+                        folderId = resolvedFolder,
                     )
                     added++
                 }
             }
-            s.copy(mediaBlobs = existing.values.sortedByDescending { it.addedAtSec })
+            s.copy(mediaBlobs = (extra + s.mediaBlobs).sortedByDescending { it.addedAtSec })
         }
         return added
     }
+
+    // ── Social Bridges ───────────────────────────────────────────────────────
 
     fun addBridge(
         rawUrl: String,
         platformOverride: BridgePlatform? = null,
         includeSourceLink: Boolean = false,
         pollIntervalMinutes: Int = 60,
+        timestampMode: BridgeTimestampMode = BridgeTimestampMode.BRIDGED_TIME,
     ): DesktopBridgeRecord {
         val platform = platformOverride ?: SocialBridgeUrlNormalizer.detectPlatform(rawUrl)
-            ?: throw IllegalArgumentException("Unsupported bridge URL. Supported: Facebook, Bluesky, Substack, MySpace, Telegram.")
+            ?: throw IllegalArgumentException(
+                "Unsupported bridge URL. Supported: Facebook, Bluesky, Substack, MySpace, Telegram, Harbor (server|64-hex).",
+            )
         val canonical = SocialBridgeUrlNormalizer.normalize(platform, rawUrl)
             ?: throw IllegalArgumentException("Could not normalize ${platform.displayName} URL: $rawUrl")
         val handle = SocialBridgeUrlNormalizer.displayHandle(platform, canonical)
@@ -471,6 +622,7 @@ class DesktopTPostEngine(
             enabled = true,
             includeSourceLink = includeSourceLink,
             pollIntervalMinutes = pollIntervalMinutes.coerceIn(5, 1440),
+            timestampMode = timestampMode.id,
         )
         store.update { s ->
             s.copy(bridges = listOf(record) + s.bridges.filterNot { it.canonicalUrl == canonical })
@@ -480,6 +632,10 @@ class DesktopTPostEngine(
 
     fun toggleBridge(bridgeId: String, enabled: Boolean): DesktopAppStateData = store.update { s ->
         s.copy(bridges = s.bridges.map { if (it.id == bridgeId) it.copy(enabled = enabled) else it })
+    }
+
+    fun setBridgeTimestampMode(bridgeId: String, mode: BridgeTimestampMode): DesktopAppStateData = store.update { s ->
+        s.copy(bridges = s.bridges.map { if (it.id == bridgeId) it.copy(timestampMode = mode.id) else it })
     }
 
     fun removeBridge(bridgeId: String): DesktopAppStateData {
@@ -537,6 +693,7 @@ class DesktopTPostEngine(
         var skipped = 0
         var published = 0
         val signer = DesktopLocalKeySigner(bridge.nostrPubkeyHex, vault)
+        val tsMode = bridge.timestampModeEnum
 
         for (post in profileData.posts.sortedBy { it.createdAtSec }) {
             if (post.fingerprint in knownFingerprints) {
@@ -568,6 +725,7 @@ class DesktopTPostEngine(
                     post = post,
                     uploadedMedia = uploadedMedia,
                     includeSourceLink = bridge.includeSourceLink,
+                    timestampMode = tsMode,
                     nowSec = nowSec,
                 )
             } else {
@@ -576,6 +734,7 @@ class DesktopTPostEngine(
                     post = post,
                     uploadedMedia = uploadedMedia,
                     includeSourceLink = bridge.includeSourceLink,
+                    timestampMode = tsMode,
                     nowSec = nowSec,
                 )
             }
@@ -635,6 +794,7 @@ class DesktopTPostEngine(
                 syncIntervalMinutes = bridge.pollIntervalMinutes,
                 enabled = bridge.enabled,
                 includeSourceLink = bridge.includeSourceLink,
+                timestampMode = bridge.timestampModeEnum.id,
                 createdAt = bridge.createdAtSec,
                 lastSyncAt = bridge.lastSyncSec,
                 lastStatus = bridge.lastStatus,
@@ -662,6 +822,7 @@ class DesktopTPostEngine(
             enabled = payload.bridge.enabled,
             includeSourceLink = payload.bridge.includeSourceLink,
             pollIntervalMinutes = payload.bridge.syncIntervalMinutes,
+            timestampMode = BridgeTimestampMode.fromId(payload.bridge.timestampMode).id,
             createdAtSec = payload.bridge.createdAt,
             lastSyncSec = payload.bridge.lastSyncAt,
             lastStatus = "Restored from encrypted backup (${payload.bridgedPosts.size} posts preserved)",
@@ -674,6 +835,155 @@ class DesktopTPostEngine(
         }
         return record
     }
+
+    // ── Outbox (queue & auto-send) ───────────────────────────────────────────
+
+    fun queueOutboxPost(
+        content: String,
+        contentWarning: String = "",
+        attachmentPaths: List<String> = emptyList(),
+    ): DesktopOutboxPost {
+        val cleaned = content.trim()
+        val files = attachmentPaths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        require(cleaned.isNotEmpty() || files.isNotEmpty()) {
+            "Outbox post needs text or at least one media file."
+        }
+        val authorPub = ensureActiveSigner().pubkey
+        val post = DesktopOutboxPost(
+            id = UUID.randomUUID().toString().take(12),
+            authorPubkeyHex = authorPub,
+            content = cleaned,
+            contentWarning = contentWarning.trim(),
+            attachmentPaths = files,
+            status = DesktopOutboxPost.STATUS_WAITING_NETWORK,
+        )
+        store.update { s -> s.copy(outboxPosts = listOf(post) + s.outboxPosts) }
+        return post
+    }
+
+    suspend fun sendOutboxPostNow(
+        postId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+        retryOnFailure: Boolean = false,
+    ): DesktopOutboxPost {
+        val state = store.read()
+        val post = state.outboxPosts.firstOrNull { it.id == postId }
+            ?: throw IllegalArgumentException("Outbox post not found: $postId")
+        if (post.status == DesktopOutboxPost.STATUS_SENT) return post
+
+        val uploaded = mutableListOf<DesktopBlossomBlob>()
+        if (post.attachmentPaths.isNotEmpty()) {
+            store.update { s ->
+                s.copy(
+                    outboxPosts = s.outboxPosts.map {
+                        if (it.id == postId) it.copy(status = DesktopOutboxPost.STATUS_UPLOADING, lastError = null) else it
+                    },
+                )
+            }
+            for (path in post.attachmentPaths) {
+                val file = File(path)
+                try {
+                    uploaded += uploadFileToBlossom(file)
+                } catch (e: Exception) {
+                    val err = e.message ?: "Media upload failed"
+                    val nextStatus = if (retryOnFailure) {
+                        DesktopOutboxPost.STATUS_WAITING_NETWORK
+                    } else {
+                        DesktopOutboxPost.STATUS_FAILED
+                    }
+                    return updateOutboxStatus(postId, nextStatus, lastError = err)
+                }
+            }
+        }
+
+        store.update { s ->
+            s.copy(
+                outboxPosts = s.outboxPosts.map {
+                    if (it.id == postId) it.copy(status = DesktopOutboxPost.STATUS_PUBLISHING, lastError = null) else it
+                },
+            )
+        }
+
+        val current = store.read()
+        val signer = if (vault.getPrivateKey(post.authorPubkeyHex) != null) {
+            DesktopLocalKeySigner(post.authorPubkeyHex, vault)
+        } else {
+            ensureActiveSigner()
+        }
+        val bodyParts = mutableListOf<String>()
+        if (post.content.isNotBlank()) bodyParts += post.content.trim()
+        if (uploaded.isNotEmpty()) bodyParts += uploaded.joinToString("\n") { it.url }
+        val fullContent = bodyParts.joinToString("\n\n").trim()
+
+        val tags = mutableListOf<JsonArray>()
+        if (post.contentWarning.isNotBlank()) {
+            tags += JsonArray(listOf(JsonPrimitive("content-warning"), JsonPrimitive(post.contentWarning)))
+        }
+        for (blob in uploaded) {
+            val fields = mutableListOf("imeta", "url ${blob.url}", "m ${blob.mime}", "x ${blob.sha256}")
+            if (blob.sizeBytes > 0L) fields += "size ${blob.sizeBytes}"
+            tags += JsonArray(fields.map { JsonPrimitive(it) })
+        }
+        val seenTags = LinkedHashSet<String>()
+        HASHTAG_REGEX.findAll(fullContent).forEach { seenTags += it.groupValues[1].lowercase() }
+        seenTags.forEach { t -> tags += JsonArray(listOf(JsonPrimitive("t"), JsonPrimitive(t))) }
+
+        val unsigned = UnsignedEvent(
+            pubkey = signer.pubkey,
+            createdAt = nowSec,
+            kind = EventKind.TEXT_NOTE,
+            tags = tags,
+            content = fullContent,
+        )
+        val signed = signer.signEvent(unsigned).getOrThrow()
+        val report = runCatching { publishEvent(signed, current) }.getOrNull()
+        return if (report?.succeeded == true) {
+            updateOutboxStatus(postId, DesktopOutboxPost.STATUS_SENT, publishedEventId = signed.id, lastError = null)
+        } else {
+            val msg = report?.let {
+                "No relay accepted (${it.rejectedRelays.size} rejected, ${it.failedRelays.size} failed)"
+            } ?: "Relay publish failed"
+            val nextStatus = if (retryOnFailure) {
+                DesktopOutboxPost.STATUS_WAITING_NETWORK
+            } else {
+                DesktopOutboxPost.STATUS_FAILED
+            }
+            updateOutboxStatus(postId, nextStatus, lastError = msg)
+        }
+    }
+
+    private fun updateOutboxStatus(
+        postId: String,
+        status: String,
+        publishedEventId: String? = null,
+        lastError: String? = null,
+    ): DesktopOutboxPost {
+        var result: DesktopOutboxPost? = null
+        store.update { s ->
+            s.copy(
+                outboxPosts = s.outboxPosts.map {
+                    if (it.id == postId) {
+                        val updated = it.copy(
+                            status = status,
+                            publishedEventId = publishedEventId ?: it.publishedEventId,
+                            lastError = lastError,
+                        )
+                        result = updated
+                        updated
+                    } else {
+                        it
+                    }
+                },
+            )
+        }
+        return result ?: throw IllegalArgumentException("Outbox post not found: $postId")
+    }
+
+    fun deleteOutboxPost(postId: String): DesktopAppStateData = store.update { s ->
+        s.copy(outboxPosts = s.outboxPosts.filterNot { it.id == postId })
+    }
+
+    // ── Scheduled Notes & DMS ────────────────────────────────────────────────
 
     fun composeScheduledNote(
         content: String,
@@ -844,6 +1154,17 @@ class DesktopTPostEngine(
             store.update { s -> s.copy(deadManSwitch = s.deadManSwitch.copy(enabled = false, lastTriggeredSec = nowSec)) }
         }
 
+        var sentOutbox = 0
+        val waitingOutbox = store.read().outboxPosts.filter {
+            it.status == DesktopOutboxPost.STATUS_WAITING_NETWORK
+        }
+        for (post in waitingOutbox) {
+            val updated = runCatching {
+                sendOutboxPostNow(post.id, nowSec = nowSec, retryOnFailure = true)
+            }.getOrNull()
+            if (updated?.status == DesktopOutboxPost.STATUS_SENT) sentOutbox++
+        }
+
         var syncedBridges = 0
         if (syncDueBridges) {
             val currentBridges = store.read().bridges.filter { b ->
@@ -854,7 +1175,7 @@ class DesktopTPostEngine(
                 if (res != null && res.error == null) syncedBridges++
             }
         }
-        return DueWorkSummary(pubScheduled, failScheduled, triggeredDms, pubDms, syncedBridges)
+        return DueWorkSummary(pubScheduled, failScheduled, triggeredDms, pubDms, syncedBridges, sentOutbox)
     }
 
     fun startBackgroundLoops(intervalMs: Long = 30_000L) {

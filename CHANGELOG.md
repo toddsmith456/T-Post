@@ -4,6 +4,16 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.14] — 2026-12-02
+
+### Added
+- Desktop & Alpine Linux parity (`shared-core`, Compose Desktop GUI, Alpine Web API/UI): file-explorer Media folders (create, rename, delete, move, copy with per-folder deduplication), Outbox post queue with attachment support & automatic retry, Harbor Social Bridge `<server>|<64-hex>` auto-detection, and `BridgeTimestampMode` (`Bridged` / `Matched`) toggle + encrypted `.tpost-bridge` backup/restore support.
+- Unified Linux & Android release pipeline (`.github/workflows/build-release.yml`) now publishes `x86_64` / `arm64` `.deb` and `.rpm` Desktop packages alongside the pure-musl Alpine `.apk` and signed Android `arm64-v8a` release APK with combined `SHA256SUMS.txt`.
+
+### Fixed
+- Desktop JAR now embeds `Implementation-Version` in its manifest so `T-Post Desktop` reports the live release version instead of falling back to `0.8.0`.
+- Restyled Desktop GUI and Alpine Web UI to the canonical Bony dark palette (`#0A0A0A` / `#7FDE6B`) and updated `nfpm-desktop.yaml`, `social.tpost.metainfo.xml`, and `APKBUILD` metadata (removing stale Mastodon references and updating Alpine `depends` to `cmd:java ca-certificates`).
+
 ## [0.8.13] — 2026-12-02
 
 ### Added

@@ -1,17 +1,17 @@
 # Contributor: T-Post Contributors
 # Maintainer: T-Post Contributors <maintainers@tpost.social>
 pkgname=tpost-alpine
-pkgver=0.8.4
+pkgver=0.8.14
 pkgrel=0
-pkgdesc="Privacy-first Nostr media, Social Bridges & Scheduled Notes toolbox for Alpine Linux (pure-musl JVM)"
+pkgdesc="Privacy-first Nostr media, Media folders, Outbox, Social Bridges & Scheduled Notes toolbox for Alpine Linux (pure-musl JVM)"
 url="https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post"
 arch="x86_64 aarch64"
 license="GPL-3.0-or-later"
-depends="openjdk21-jre-headless ca-certificates"
+depends="cmd:java ca-certificates"
 makedepends="openjdk21 bash"
 subpackages="$pkgname-openrc"
-source="$pkgname-$pkgver.tar.gz::https://relay.ngit.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/T-Post/archive/v$pkgver.tar.gz"
-builddir="$srcdir/T-Post"
+source="$pkgname-$pkgver.tar.gz::https://github.com/toddsmith456/T-Post/archive/refs/tags/v$pkgver.tar.gz"
+builddir="$srcdir/T-Post-$pkgver"
 
 build() {
 	export JAVA_HOME="/usr/lib/jvm/java-21-openjdk"

@@ -214,4 +214,89 @@ class DesktopTPostEngineTest {
             assertFalse(engine.snapshot().deadManSwitch.enabled)
         }
     }
+
+    @Test
+    fun mediaFoldersOutboxAndBridgeTimestampModesWorkEndToEnd() = runTest {
+        val publishedEvents = mutableListOf<Event>()
+        var failNextOutbox = true
+        val now = 1_760_000_000L
+        val sourceCreatedAt = now - 86_400L
+
+        DesktopTPostEngine(
+            storagePaths = testPaths(),
+            passphraseProvider = { "parity-pass".toCharArray() },
+            publishOverride = { ev, relays ->
+                if (failNextOutbox && ev.content.contains("Queued offline")) {
+                    DesktopPublishReport(ev.id, emptyList(), listOf("wss://r"), emptyList())
+                } else {
+                    publishedEvents += ev
+                    DesktopPublishReport(ev.id, relays.take(1), emptyList(), emptyList())
+                }
+            },
+            fetchBridgeOverride = { _, canonicalUrl ->
+                FacebookProfileData(
+                    canonicalUrl = canonicalUrl,
+                    name = "Harbor Author",
+                    posts = listOf(
+                        FacebookPostData(
+                            fingerprint = "hrbr-1",
+                            createdAtSec = sourceCreatedAt,
+                            text = "Bridged post 1",
+                        ),
+                        FacebookPostData(
+                            fingerprint = "hrbr-2",
+                            createdAtSec = sourceCreatedAt - 100L,
+                            text = "Bridged post 2",
+                        ),
+                    ),
+                )
+            },
+        ).use { engine ->
+            engine.generateAccount("DesktopMain")
+
+            // Media folders: create, upload/link, move, copy (dedup), rename, delete (unassigns to root).
+            val folder = engine.createMediaFolder("Wallpapers")
+            val sha = "d".repeat(64)
+            val blob = engine.addBlossomLink("https://nostr.download/$sha.png", folderId = folder.id)
+            assertNotNull(blob)
+            assertEquals(folder.id, blob!!.folderId)
+            assertTrue(engine.copyBlobToFolder(sha, targetFolderId = null, sourceFolderId = folder.id))
+            assertFalse(engine.copyBlobToFolder(sha, targetFolderId = null, sourceFolderId = folder.id))
+            assertEquals(2, engine.snapshot().mediaBlobs.size)
+
+            val renamed = engine.renameMediaFolder(folder.id, "Art")
+            assertEquals("Art", renamed.name)
+            engine.deleteMediaFolder(folder.id)
+            assertTrue(engine.snapshot().mediaFolders.isEmpty())
+            assertEquals(1, engine.snapshot().mediaBlobs.size)
+            assertEquals(null, engine.snapshot().mediaBlobs.single().folderId)
+
+            // Outbox: failed background attempt stays WAITING_NETWORK; next attempt succeeds.
+            val outbox = engine.queueOutboxPost("Queued offline #nostr", contentWarning = "cw")
+            assertEquals(DesktopOutboxPost.STATUS_WAITING_NETWORK, outbox.status)
+            assertEquals(0, engine.processDueWork(nowSec = now, syncDueBridges = false).sentOutboxPosts)
+            assertEquals(DesktopOutboxPost.STATUS_WAITING_NETWORK, engine.snapshot().outboxPosts.single().status)
+
+            failNextOutbox = false
+            assertEquals(1, engine.processDueWork(nowSec = now, syncDueBridges = false).sentOutboxPosts)
+            assertEquals(DesktopOutboxPost.STATUS_SENT, engine.snapshot().outboxPosts.single().status)
+
+            // Bridge timestamp mode: default BRIDGED_TIME vs MATCHED_TIME + Harbor auto-detect.
+            val harborUrl = "https://harbor.example.com|${"1".repeat(64)}"
+            val bridge = engine.addBridge(harborUrl)
+            assertEquals(BridgePlatform.HARBOR, bridge.platform)
+            assertEquals(social.tbone.bridge.BridgeTimestampMode.BRIDGED_TIME, bridge.timestampModeEnum)
+
+            engine.setBridgeTimestampMode(bridge.id, social.tbone.bridge.BridgeTimestampMode.MATCHED_TIME)
+            assertEquals(2, engine.syncBridgeNow(bridge.id).publishedPosts)
+            val bridgedEvs = publishedEvents.filter { it.content.startsWith("Bridged post") }
+            assertTrue(bridgedEvs.any { it.createdAt == sourceCreatedAt })
+            assertTrue(bridgedEvs.any { it.createdAt == sourceCreatedAt - 100L })
+
+            val exported = engine.exportBridgeBackup(bridge.id, "backup-passphrase-123")
+            engine.removeBridge(bridge.id)
+            val restored = engine.importBridgeBackup(exported, "backup-passphrase-123")
+            assertEquals(social.tbone.bridge.BridgeTimestampMode.MATCHED_TIME, restored.timestampModeEnum)
+        }
+    }
 }

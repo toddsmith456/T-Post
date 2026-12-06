@@ -7,15 +7,21 @@
   <project_license>GPL-3.0-or-later</project_license>
   <description>
     <p>
-      T-Post is a privacy-first Nostr toolbox with Blossom media uploads and mirroring,
-      unauthenticated Social Bridges (Facebook, Bluesky, Mastodon, Telegram),
-      Scheduled Notes with NIP-88 polls, Dead Man's Switch, Tor kill-switch,
-      PBKDF2 PIN lock, Decoy Notes, and encrypted key vault storage.
+      T-Post is a privacy-first Nostr toolbox with Blossom media uploads, file-explorer
+      Media folders, Linked Media Downloader, Outbox queue, unauthenticated Social
+      Bridges (Facebook, Bluesky, Substack, MySpace, Telegram, Harbor) with bridged or
+      matched timestamps, Scheduled Notes with NIP-88 polls, Dead Man's Switch,
+      Tor kill-switch, PBKDF2 PIN lock, Decoy Notes, and encrypted key vault storage.
     </p>
   </description>
   <launchable type="desktop-id">social.tpost.desktop</launchable>
   <url type="homepage">https://gitworkshop.dev/npub13c0ralhk2zdealz98kp4jz2qkmn92uc86k9cn40hpa8c237vdcyszpe8s8/relay.ngit.dev/T-Post</url>
   <releases>
+    <release version="0.8.14" date="2026-12-02">
+      <description>
+        <p>Desktop &amp; Linux package parity release: Bony dark theme across Desktop GUI and Alpine Web UI, file-explorer Media folders (create, rename, delete, move, copy), Outbox post queue with auto-retry, Harbor Social Bridge auto-detection, bridged/matched timestamp mode toggle on bridges, proper Implementation-Version JAR manifest metadata, and unified GitHub Release publishing of x86_64/arm64 .deb, .rpm, and Alpine .apk packages.</p>
+      </description>
+    </release>
     <release version="0.8.4" date="2026-11-21">
     <description>
       <p>Android-only release. Social Bridges: Mastodon / Fediverse removed, Substack added (published as NIP-23 long-form articles) and MySpace added. The F-Droid build flavour was scrapped, so a single `direct` APK is published per ABI.</p>

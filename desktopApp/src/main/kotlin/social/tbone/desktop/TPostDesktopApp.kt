@@ -1,8 +1,11 @@
 package social.tbone.desktop
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,20 +32,28 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import social.tbone.bridge.BridgeTimestampMode
 import social.tbone.bridge.FacebookBridgeBackupCrypto
 import social.tbone.media.LinkedAudioFormat
 import social.tbone.media.LinkedAudioQuality
@@ -53,7 +65,10 @@ import social.tbone.media.LinkedVideoFormat
 import social.tbone.media.LinkedVideoQuality
 import social.tbone.nostr.Nip19
 import social.tbone.platform.desktop.DesktopAppStateData
+import social.tbone.platform.desktop.DesktopBlossomBlob
 import social.tbone.platform.desktop.DesktopDownloaderAvailability
+import social.tbone.platform.desktop.DesktopMediaFolder
+import social.tbone.platform.desktop.DesktopOutboxPost
 import social.tbone.platform.desktop.DesktopScheduledNoteRecord
 import java.awt.FileDialog
 import java.awt.Frame
@@ -64,21 +79,31 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val BgDark = Color(0xFF0D0E11)
-private val CardDark = Color(0xFF16181F)
-private val BorderDark = Color(0xFF272A35)
-private val AccentCoral = Color(0xFFE05A47)
-private val GreenOk = Color(0xFF5AD47A)
-private val TextPrimary = Color(0xFFE8EAF0)
-private val TextMute = Color(0xFF8F95A6)
+// Bony palette aligned with Android T-Post (Theme.kt).
+private val BgDark = Color(0xFF0A0A0A)
+private val CardDark = Color(0xFF0F0F0E)
+private val SurfaceAlt = Color(0xFF141412)
+private val BorderDark = Color(0xFF2A2826)
+private val BorderStrong = Color(0xFF3A3733)
+private val AccentBony = Color(0xFF7FDE6B)
+private val DangerCoral = Color(0xFFD96A5A)
+private val WarnAmber = Color(0xFFE89A4A)
+private val TextPrimary = Color(0xFFE8E6DF)
+private val TextDim = Color(0xFF9A968D)
+private val TextMute = Color(0xFF6B6862)
 
 private val TPostDarkScheme = darkColorScheme(
-    primary = AccentCoral,
+    primary = AccentBony,
     background = BgDark,
     surface = CardDark,
-    onPrimary = Color.White,
+    surfaceVariant = SurfaceAlt,
+    outline = BorderDark,
+    onPrimary = BgDark,
     onBackground = TextPrimary,
     onSurface = TextPrimary,
+    onSurfaceVariant = TextDim,
+    error = DangerCoral,
+    onError = BgDark,
 )
 
 private val TimeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -100,6 +125,35 @@ private fun pickLocalFile(title: String, saveMode: Boolean = false, defaultName:
 }
 
 @Composable
+private fun DesktopFolderIcon(
+    size: Dp = 28.dp,
+    tint: Color = AccentBony,
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val tabPath = Path().apply {
+            moveTo(w * 0.10f, h * 0.24f)
+            lineTo(w * 0.40f, h * 0.24f)
+            lineTo(w * 0.49f, h * 0.34f)
+            lineTo(w * 0.90f, h * 0.34f)
+            lineTo(w * 0.90f, h * 0.80f)
+            lineTo(w * 0.10f, h * 0.80f)
+            close()
+        }
+        drawPath(tabPath, color = tint.copy(alpha = 0.18f))
+        drawPath(tabPath, color = tint, style = Stroke(width = w * 0.065f))
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.10f, h * 0.34f),
+            size = Size(w * 0.80f, h * 0.46f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
+            style = Stroke(width = w * 0.065f),
+        )
+    }
+}
+
+@Composable
 fun TPostDesktopApp(
     controller: DesktopAppController,
     appVersion: String,
@@ -113,11 +167,16 @@ fun TPostDesktopApp(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var toolsSubTab by remember { mutableIntStateOf(0) }
+    var currentFolderId by remember { mutableStateOf<String?>(null) }
     var torStatus by remember { mutableStateOf(engine.detectTor()) }
     var statusBanner by remember { mutableStateOf("Ready · persisted at ${controller.storagePaths.dataDir}") }
 
     fun refresh(msg: String? = null) {
-        state = controller.snapshot()
+        val snap = controller.snapshot()
+        if (currentFolderId != null && snap.mediaFolders.none { it.id == currentFolderId }) {
+            currentFolderId = null
+        }
+        state = snap
         if (msg != null) statusBanner = msg
     }
 
@@ -164,14 +223,14 @@ fun TPostDesktopApp(
                             state.security.torRequired -> "TOR KILL-SWITCH ACTIVE (NO PROXY)"
                             else -> "TOR: off"
                         }
-                        Text(torLabel, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = when { torStatus != null -> GreenOk; state.security.torRequired -> AccentCoral; else -> TextMute })
+                        Text(torLabel, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = when { torStatus != null -> AccentBony; state.security.torRequired -> DangerCoral; else -> TextMute })
                         if (state.security.pinEnabled) {
                             OutlinedButton(onClick = { unlocked = false }) { Text("Lock", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                         }
                     }
                 }
 
-                TabRow(selectedTabIndex = selectedTab, containerColor = CardDark, contentColor = AccentCoral) {
+                TabRow(selectedTabIndex = selectedTab, containerColor = CardDark, contentColor = AccentBony) {
                     listOf("MEDIA", "TOOLS", "SETTINGS").forEachIndexed { idx, title ->
                         Tab(selected = selectedTab == idx, onClick = { selectedTab = idx }, text = { Text(title, fontFamily = FontFamily.Monospace, fontSize = 13.sp) })
                     }
@@ -181,13 +240,40 @@ fun TPostDesktopApp(
                     when (selectedTab) {
                         0 -> MediaTab(
                             state = state,
+                            currentFolderId = currentFolderId,
                             downloaderTools = remember { engine.detectDownloaderTools() },
+                            onSelectFolder = { fid -> currentFolderId = fid },
+                            onCreateFolder = { name ->
+                                runCatching { engine.createMediaFolder(name) }
+                                    .onSuccess { f -> refresh("Created folder \"${f.name}\"") }
+                                    .onFailure { err -> refresh(err.message ?: "Folder error") }
+                            },
+                            onRenameFolder = { fid, name ->
+                                runCatching { engine.renameMediaFolder(fid, name) }
+                                    .onSuccess { f -> refresh("Renamed folder to \"${f.name}\"") }
+                                    .onFailure { err -> refresh(err.message ?: "Rename failed") }
+                            },
+                            onDeleteFolder = { fid ->
+                                if (currentFolderId == fid) currentFolderId = null
+                                engine.deleteMediaFolder(fid)
+                                refresh("Deleted folder (files kept at root)")
+                            },
+                            onMoveBlobToFolder = { sha, fromFolder, targetFolder ->
+                                runCatching { engine.moveBlobToFolder(sha, fromFolder, targetFolder) }
+                                    .onSuccess { refresh("Moved file") }
+                                    .onFailure { err -> refresh(err.message ?: "Move failed") }
+                            },
+                            onCopyBlobToFolder = { sha, fromFolder, targetFolder ->
+                                runCatching { engine.copyBlobToFolder(sha, targetFolder, fromFolder) }
+                                    .onSuccess { added -> refresh(if (added) "Copied file to folder" else "Already in that folder") }
+                                    .onFailure { err -> refresh(err.message ?: "Copy failed") }
+                            },
                             onProbeLinkedMedia = { url -> engine.probeLinkedMedia(url) },
                             onDownloadLinkedMedia = { req, onStage ->
                                 statusBanner = "Downloading linked media…"
                                 scope.launch {
                                     runCatching {
-                                        engine.downloadLinkedMediaAndUpload(req) { stage ->
+                                        engine.downloadLinkedMediaAndUpload(req, folderId = currentFolderId) { stage ->
                                             onStage(stage)
                                             when (stage) {
                                                 is LinkedMediaDownloadStage.Downloading -> statusBanner = stage.detail
@@ -208,19 +294,19 @@ fun TPostDesktopApp(
                             onUploadFile = { file, preferred ->
                                 statusBanner = "Uploading ${file.name} to Blossom…"
                                 scope.launch {
-                                    runCatching { engine.uploadFileToBlossom(file, preferred) }
+                                    runCatching { engine.uploadFileToBlossom(file, preferred, folderId = currentFolderId) }
                                         .onSuccess { blob -> refresh("Uploaded ${blob.filename} → ${blob.server}") }
                                         .onFailure { err -> refresh("Upload failed: ${err.message}") }
                                 }
                             },
                             onAddLink = { url, name ->
-                                val added = engine.addBlossomLink(url, name.ifBlank { null })
+                                val added = engine.addBlossomLink(url, name.ifBlank { null }, folderId = currentFolderId)
                                 if (added != null) refresh("Added Blossom link: ${added.filename}") else refresh("Invalid Blossom or media URL")
                             },
                             onSyncList = { server ->
                                 statusBanner = "Syncing Blossom /list from $server…"
                                 scope.launch {
-                                    runCatching { engine.syncBlossomList(server) }
+                                    runCatching { engine.syncBlossomList(server, folderId = currentFolderId) }
                                         .onSuccess { n -> refresh("Synced $n new blob(s) from $server") }
                                         .onFailure { err -> refresh("Sync failed: ${err.message}") }
                                 }
@@ -235,7 +321,7 @@ fun TPostDesktopApp(
                             },
                             onDelete = { sha, remote ->
                                 scope.launch {
-                                    runCatching { engine.deleteBlob(sha, removeFromServer = remote) }
+                                    runCatching { engine.deleteBlob(sha, removeFromServer = remote, folderId = currentFolderId) }
                                         .onSuccess { ok -> refresh(if (remote && ok) "Deleted locally and from server" else "Removed from library") }
                                         .onFailure { err -> refresh("Delete failed: ${err.message}") }
                                 }
@@ -247,9 +333,34 @@ fun TPostDesktopApp(
                             state = state,
                             subTab = toolsSubTab,
                             onSelectSubTab = { toolsSubTab = it },
-                            onAddBridge = { url, includeSource, intervalMin ->
-                                runCatching { engine.addBridge(url, includeSourceLink = includeSource, pollIntervalMinutes = intervalMin) }
-                                    .onSuccess { b -> refresh("Added ${b.platform.displayName} bridge: ${b.handle}") }
+                            onQueueOutbox = { content, cw, files ->
+                                runCatching { engine.queueOutboxPost(content, cw, files) }
+                                    .onSuccess { refresh("Queued post in Outbox") }
+                                    .onFailure { err -> refresh("Outbox error: ${err.message}") }
+                            },
+                            onSendOutboxNow = { postId ->
+                                statusBanner = "Sending outbox post $postId…"
+                                scope.launch {
+                                    runCatching { engine.sendOutboxPostNow(postId) }
+                                        .onSuccess { post ->
+                                            refresh(
+                                                if (post.status == DesktopOutboxPost.STATUS_SENT) "Outbox post sent"
+                                                else "Outbox error: ${post.lastError ?: post.status}",
+                                            )
+                                        }
+                                        .onFailure { err -> refresh("Outbox error: ${err.message}") }
+                                }
+                            },
+                            onDeleteOutbox = { postId -> engine.deleteOutboxPost(postId); refresh("Deleted outbox post") },
+                            onAddBridge = { url, includeSource, intervalMin, tsMode ->
+                                runCatching {
+                                    engine.addBridge(
+                                        rawUrl = url,
+                                        includeSourceLink = includeSource,
+                                        pollIntervalMinutes = intervalMin,
+                                        timestampMode = tsMode,
+                                    )
+                                }.onSuccess { b -> refresh("Added ${b.platform.displayName} bridge: ${b.handle}") }
                                     .onFailure { err -> refresh("Bridge error: ${err.message}") }
                             },
                             onSyncBridge = { id ->
@@ -262,6 +373,10 @@ fun TPostDesktopApp(
                                 }
                             },
                             onToggleBridge = { id, enabled -> engine.toggleBridge(id, enabled); refresh(if (enabled) "Bridge enabled" else "Bridge paused") },
+                            onToggleBridgeTimestampMode = { id, mode ->
+                                engine.setBridgeTimestampMode(id, mode)
+                                refresh("Bridge timestamp mode: ${mode.shortLabel}")
+                            },
                             onRemoveBridge = { id -> engine.removeBridge(id); refresh("Bridge removed") },
                             onExportBridge = { id, passphrase, destFile ->
                                 runCatching { destFile.writeBytes(engine.exportBridgeBackup(id, passphrase)) }
@@ -339,7 +454,7 @@ fun TPostDesktopApp(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth().background(CardDark).padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    Text(statusBanner, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextMute)
+                    Text(statusBanner, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextDim)
                 }
             }
         }
@@ -351,13 +466,13 @@ private fun PinLockGate(onVerify: (String) -> Boolean, onOpenDecoy: () -> Unit) 
     var pin by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("T-POST LOCKED", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = AccentCoral)
+        Text("T-POST LOCKED", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = AccentBony)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(value = pin, onValueChange = { pin = it; err = "" }, singleLine = true, label = { Text("Enter PIN") })
-        if (err.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Text(err, color = AccentCoral, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+        if (err.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Text(err, color = DangerCoral, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { if (!onVerify(pin)) err = "Incorrect PIN" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Unlock", fontFamily = FontFamily.Monospace) }
+            Button(onClick = { if (!onVerify(pin)) err = "Incorrect PIN" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Unlock", fontFamily = FontFamily.Monospace) }
             OutlinedButton(onClick = onOpenDecoy) { Text("Notes", fontFamily = FontFamily.Monospace) }
         }
     }
@@ -377,7 +492,7 @@ private fun DecoyNotesView(state: DesktopAppStateData, onSave: (String, String) 
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = body, onValueChange = { body = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text("Note") })
         Spacer(Modifier.height(8.dp))
-        Button(onClick = { onSave(title, body); title = ""; body = "" }) { Text("Save Note") }
+        Button(onClick = { onSave(title, body); title = ""; body = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Save Note") }
         Spacer(Modifier.height(16.dp))
         state.security.decoyNotes.forEach { n ->
             SectionCard {
@@ -385,7 +500,7 @@ private fun DecoyNotesView(state: DesktopAppStateData, onSave: (String, String) 
                     Text(n.title, fontWeight = FontWeight.Bold, color = TextPrimary)
                     OutlinedButton(onClick = { onDelete(n.id) }) { Text("Delete", fontSize = 11.sp) }
                 }
-                Text(n.body, color = TextMute, fontSize = 13.sp)
+                Text(n.body, color = TextDim, fontSize = 13.sp)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -395,7 +510,14 @@ private fun DecoyNotesView(state: DesktopAppStateData, onSave: (String, String) 
 @Composable
 private fun MediaTab(
     state: DesktopAppStateData,
+    currentFolderId: String?,
     downloaderTools: DesktopDownloaderAvailability,
+    onSelectFolder: (String?) -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onDeleteFolder: (String) -> Unit,
+    onMoveBlobToFolder: (String, String?, String?) -> Unit,
+    onCopyBlobToFolder: (String, String?, String?) -> Unit,
     onProbeLinkedMedia: suspend (String) -> LinkedMediaInfo,
     onDownloadLinkedMedia: (LinkedMediaDownloadRequest, (LinkedMediaDownloadStage) -> Unit) -> Unit,
     onUploadFile: (File, String?) -> Unit,
@@ -408,6 +530,10 @@ private fun MediaTab(
     val scope = rememberCoroutineScope()
     var linkUrl by remember { mutableStateOf("") }
     var linkName by remember { mutableStateOf("") }
+    var newFolderName by remember { mutableStateOf("") }
+    var renamingFolder by remember { mutableStateOf<DesktopMediaFolder?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var folderActionBlob by remember { mutableStateOf<Pair<DesktopBlossomBlob, Boolean>?>(null) }
     var mirrorServer by remember { mutableStateOf(state.blossomServers.firstOrNull { it != state.defaultBlossomServer } ?: state.defaultBlossomServer) }
 
     // Linked Media Downloader state (yt-dlp + FFmpeg → immediate Blossom upload)
@@ -421,9 +547,40 @@ private fun MediaTab(
     var dlStage by remember { mutableStateOf<LinkedMediaDownloadStage>(LinkedMediaDownloadStage.Idle) }
     var dlProbing by remember { mutableStateOf(false) }
 
-    SectionTitle("BLOSSOM MEDIA UPLOAD & SYNC")
+    val openFolder = state.mediaFolders.firstOrNull { it.id == currentFolderId }
+    val visibleBlobs = state.mediaBlobs.filter { it.folderId == currentFolderId }
+
+    if (openFolder != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CardDark, RoundedCornerShape(6.dp))
+                .border(1.dp, AccentBony.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.clickable { onSelectFolder(null) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("← ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = AccentBony, fontSize = 15.sp)
+                DesktopFolderIcon(size = 20.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(openFolder.name, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 14.sp)
+                Spacer(Modifier.width(10.dp))
+                Text("(${visibleBlobs.size} file(s))", fontFamily = FontFamily.Monospace, color = TextDim, fontSize = 11.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onSelectFolder(null) }) { Text("Back to Root", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
+
+    SectionTitle("BLOSSOM MEDIA UPLOAD & SYNC" + (openFolder?.let { " → FOLDER: ${it.name}" } ?: ""))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { scope.launch { val chosen = withContext(Dispatchers.IO) { pickLocalFile("Upload File to Blossom") }; if (chosen != null) onUploadFile(chosen, state.defaultBlossomServer) } }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) {
+        Button(onClick = { scope.launch { val chosen = withContext(Dispatchers.IO) { pickLocalFile("Upload File to Blossom") }; if (chosen != null) onUploadFile(chosen, state.defaultBlossomServer) } }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) {
             Text("Upload File…", fontFamily = FontFamily.Monospace)
         }
         OutlinedButton(onClick = { onSyncList(state.defaultBlossomServer) }) {
@@ -440,7 +597,7 @@ private fun MediaTab(
         } else {
             downloaderTools.installHint
         }
-        Text(toolLabel, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (downloaderTools.hasYtDlp) GreenOk else TextMute)
+        Text(toolLabel, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (downloaderTools.hasYtDlp) AccentBony else TextDim)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -474,40 +631,40 @@ private fun MediaTab(
                 info.formattedDuration,
                 info.availableHeights.takeIf { it.isNotEmpty() }?.let { "heights: ${it.take(5).joinToString("p, ")}p" },
             ).joinToString(" · ")
-            if (meta.isNotBlank()) Text(meta, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            if (meta.isNotBlank()) Text(meta, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextDim)
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Mode:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            Text("Mode:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextDim)
             LinkedMediaType.entries.forEach { t ->
-                if (dlMediaType == t) Button(onClick = { dlMediaType = t }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(t.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                if (dlMediaType == t) Button(onClick = { dlMediaType = t }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(t.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                 else OutlinedButton(onClick = { dlMediaType = t }) { Text(t.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
             }
             Spacer(Modifier.width(8.dp))
-            Text("Format:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            Text("Format:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextDim)
             if (dlMediaType == LinkedMediaType.VIDEO) {
                 LinkedVideoFormat.entries.forEach { f ->
-                    if (dlVideoFormat == f) Button(onClick = { dlVideoFormat = f }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    if (dlVideoFormat == f) Button(onClick = { dlVideoFormat = f }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                     else OutlinedButton(onClick = { dlVideoFormat = f }) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                 }
             } else {
                 LinkedAudioFormat.entries.forEach { f ->
-                    if (dlAudioFormat == f) Button(onClick = { dlAudioFormat = f }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    if (dlAudioFormat == f) Button(onClick = { dlAudioFormat = f }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                     else OutlinedButton(onClick = { dlAudioFormat = f }) { Text(f.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Quality:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextMute)
+            Text("Quality:", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextDim)
             if (dlMediaType == LinkedMediaType.VIDEO) {
                 LinkedVideoQuality.entries.forEach { q ->
-                    if (dlVideoQuality == q) Button(onClick = { dlVideoQuality = q }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    if (dlVideoQuality == q) Button(onClick = { dlVideoQuality = q }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                     else OutlinedButton(onClick = { dlVideoQuality = q }) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                 }
             } else {
                 LinkedAudioQuality.entries.forEach { q ->
-                    if (dlAudioQuality == q) Button(onClick = { dlAudioQuality = q }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    if (dlAudioQuality == q) Button(onClick = { dlAudioQuality = q }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                     else OutlinedButton(onClick = { dlAudioQuality = q }) { Text(q.label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
                 }
             }
@@ -516,7 +673,7 @@ private fun MediaTab(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 enabled = !dlStage.isBusy && dlUrl.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentCoral),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark),
                 onClick = {
                     val req = LinkedMediaDownloadRequest(
                         url = dlUrl.trim(),
@@ -542,7 +699,7 @@ private fun MediaTab(
                 LinkedMediaDownloadStage.Idle -> ""
             }
             if (stageMsg.isNotBlank()) {
-                Text(stageMsg, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (dlStage is LinkedMediaDownloadStage.Error) AccentCoral else GreenOk)
+                Text(stageMsg, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (dlStage is LinkedMediaDownloadStage.Error) DangerCoral else AccentBony)
             }
         }
     }
@@ -552,31 +709,128 @@ private fun MediaTab(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(value = linkUrl, onValueChange = { linkUrl = it }, modifier = Modifier.weight(2f), singleLine = true, placeholder = { Text("https://blossom.primal.net/<64-hex-sha256>.jpg", fontSize = 12.sp) })
         OutlinedTextField(value = linkName, onValueChange = { linkName = it }, modifier = Modifier.weight(1f), singleLine = true, placeholder = { Text("Optional filename", fontSize = 12.sp) })
-        Button(onClick = { onAddLink(linkUrl, linkName); linkUrl = ""; linkName = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Add Link", fontFamily = FontFamily.Monospace) }
+        Button(onClick = { onAddLink(linkUrl, linkName); linkUrl = ""; linkName = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Add Link", fontFamily = FontFamily.Monospace) }
+    }
+
+    // ── File-Explorer Style Media Folders (always above files at root) ────────
+    if (openFolder == null) {
+        Spacer(Modifier.height(16.dp))
+        SectionTitle("FOLDERS (${state.mediaFolders.size})")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = newFolderName,
+                onValueChange = { newFolderName = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("New folder name…", fontSize = 12.sp) },
+            )
+            Button(
+                enabled = newFolderName.isNotBlank(),
+                onClick = { onCreateFolder(newFolderName); newFolderName = "" },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark),
+            ) { Text("Create Folder", fontFamily = FontFamily.Monospace) }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (state.mediaFolders.isNotEmpty()) {
+            state.mediaFolders.forEach { folder ->
+                val count = state.mediaBlobs.count { it.folderId == folder.id }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CardDark, RoundedCornerShape(6.dp))
+                        .border(1.dp, BorderStrong, RoundedCornerShape(6.dp))
+                        .clickable { onSelectFolder(folder.id) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DesktopFolderIcon(size = 26.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(folder.name, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 13.sp)
+                            Text(if (count == 1) "folder · 1 file" else "folder · $count files", fontFamily = FontFamily.Monospace, color = TextDim, fontSize = 11.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { onSelectFolder(folder.id) }) { Text("Open", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                        OutlinedButton(onClick = { renamingFolder = folder; renameText = folder.name }) { Text("Rename", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                        OutlinedButton(onClick = { onDeleteFolder(folder.id) }) { Text("Delete", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = DangerCoral) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        renamingFolder?.let { folder ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = renameText, onValueChange = { renameText = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Rename \"${folder.name}\"") })
+                Button(onClick = { onRenameFolder(folder.id, renameText); renamingFolder = null }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Save", fontFamily = FontFamily.Monospace) }
+                OutlinedButton(onClick = { renamingFolder = null }) { Text("Cancel", fontFamily = FontFamily.Monospace) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
     }
 
     Spacer(Modifier.height(16.dp))
-    SectionTitle("MEDIA LIBRARY (${state.mediaBlobs.size})")
-    if (state.mediaBlobs.isEmpty()) {
-        Text("No Blossom media yet.", color = TextMute, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+    SectionTitle(if (openFolder != null) "FILES IN \"${openFolder.name}\" (${visibleBlobs.size})" else "FILES (${visibleBlobs.size})")
+    if (visibleBlobs.isEmpty()) {
+        Text(
+            if (openFolder != null) "This folder is empty." else "No root Blossom media yet.",
+            color = TextDim,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+        )
     } else {
         OutlinedTextField(value = mirrorServer, onValueChange = { mirrorServer = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Target server for Mirror (BUD-04)") })
         Spacer(Modifier.height(10.dp))
-        state.mediaBlobs.forEach { blob ->
+        visibleBlobs.forEach { blob ->
             SectionCard {
                 Text("${blob.filename} [${blob.source}]", fontFamily = FontFamily.Monospace, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text("${blob.mime} · ${blob.sizeBytes} bytes · ${blob.server}", fontFamily = FontFamily.Monospace, color = TextMute, fontSize = 11.sp)
+                Text("${blob.mime} · ${blob.sizeBytes} bytes · ${blob.server}", fontFamily = FontFamily.Monospace, color = TextDim, fontSize = 11.sp)
                 Text(blob.url, fontFamily = FontFamily.Monospace, color = TextMute, fontSize = 11.sp)
-                if (blob.mirrors.isNotEmpty()) Text("Mirrors (${blob.mirrors.size}): ${blob.mirrors.joinToString(", ")}", fontFamily = FontFamily.Monospace, color = GreenOk, fontSize = 11.sp)
+                if (blob.mirrors.isNotEmpty()) Text("Mirrors (${blob.mirrors.size}): ${blob.mirrors.joinToString(", ")}", fontFamily = FontFamily.Monospace, color = AccentBony, fontSize = 11.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onCopyUrl(blob.url) }) { Text("Copy URL", fontSize = 11.sp) }
                     OutlinedButton(onClick = { onMirror(blob.sha256, mirrorServer) }) { Text("Mirror", fontSize = 11.sp) }
+                    OutlinedButton(onClick = { folderActionBlob = blob to true }) { Text("Move to…", fontSize = 11.sp) }
+                    OutlinedButton(onClick = { folderActionBlob = blob to false }) { Text("Copy to…", fontSize = 11.sp) }
                     OutlinedButton(onClick = { onDelete(blob.sha256, false) }) { Text("Remove Local", fontSize = 11.sp) }
-                    OutlinedButton(onClick = { onDelete(blob.sha256, true) }) { Text("Delete Remote", fontSize = 11.sp, color = AccentCoral) }
+                    OutlinedButton(onClick = { onDelete(blob.sha256, true) }) { Text("Delete Remote", fontSize = 11.sp, color = DangerCoral) }
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    folderActionBlob?.let { (blob, isMove) ->
+        Spacer(Modifier.height(8.dp))
+        SectionCard {
+            Text(
+                if (isMove) "MOVE \"${blob.filename}\" TO:" else "COPY \"${blob.filename}\" TO:",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = AccentBony,
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (blob.folderId != null) {
+                    OutlinedButton(onClick = {
+                        if (isMove) onMoveBlobToFolder(blob.sha256, blob.folderId, null)
+                        else onCopyBlobToFolder(blob.sha256, blob.folderId, null)
+                        folderActionBlob = null
+                    }) { Text("Root (unfiled)", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                }
+                state.mediaFolders.filter { it.id != blob.folderId }.forEach { folder ->
+                    OutlinedButton(onClick = {
+                        if (isMove) onMoveBlobToFolder(blob.sha256, blob.folderId, folder.id)
+                        else onCopyBlobToFolder(blob.sha256, blob.folderId, folder.id)
+                        folderActionBlob = null
+                    }) { Text(folder.name, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                }
+                OutlinedButton(onClick = { folderActionBlob = null }) { Text("Cancel", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+            }
         }
     }
 }
@@ -586,9 +840,13 @@ private fun ToolsTab(
     state: DesktopAppStateData,
     subTab: Int,
     onSelectSubTab: (Int) -> Unit,
-    onAddBridge: (String, Boolean, Int) -> Unit,
+    onQueueOutbox: (String, String, List<String>) -> Unit,
+    onSendOutboxNow: (String) -> Unit,
+    onDeleteOutbox: (String) -> Unit,
+    onAddBridge: (String, Boolean, Int, BridgeTimestampMode) -> Unit,
     onSyncBridge: (String) -> Unit,
     onToggleBridge: (String, Boolean) -> Unit,
+    onToggleBridgeTimestampMode: (String, BridgeTimestampMode) -> Unit,
     onRemoveBridge: (String) -> Unit,
     onExportBridge: (String, String, File) -> Unit,
     onImportBridge: (File, String) -> Unit,
@@ -600,13 +858,15 @@ private fun ToolsTab(
     onCheckInDms: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val pendingOutbox = state.outboxPosts.count { it.status != DesktopOutboxPost.STATUS_SENT }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             "SOCIAL BRIDGES (${state.bridges.size})",
+            "OUTBOX ($pendingOutbox)",
             "SCHEDULED NOTES (${state.scheduledNotes.count { !it.isDms && it.status == DesktopScheduledNoteRecord.STATUS_PENDING }})",
             if (state.deadManSwitch.hidden) "DEAD MAN'S SWITCH" else "DEAD MAN'S SWITCH (${if (state.deadManSwitch.enabled) "ARMED" else "OFF"})",
         ).forEachIndexed { idx, label ->
-            if (subTab == idx) Button(onClick = { onSelectSubTab(idx) }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+            if (subTab == idx) Button(onClick = { onSelectSubTab(idx) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
             else OutlinedButton(onClick = { onSelectSubTab(idx) }) { Text(label, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
         }
     }
@@ -617,56 +877,133 @@ private fun ToolsTab(
             var bridgeUrl by remember { mutableStateOf("") }
             var includeSource by remember { mutableStateOf(false) }
             var pollMin by remember { mutableStateOf("60") }
+            var tsMode by remember { mutableStateOf(BridgeTimestampMode.BRIDGED_TIME) }
             var backupPass by remember { mutableStateOf("") }
 
-            SectionTitle("ADD SOCIAL BRIDGE (FACEBOOK · BLUESKY · MASTODON · TELEGRAM)")
+            SectionTitle("ADD SOCIAL BRIDGE (FACEBOOK · BLUESKY · SUBSTACK · MYSPACE · TELEGRAM · HARBOR)")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, modifier = Modifier.weight(2f), singleLine = true, placeholder = { Text("https://bsky.app/profile/handle · https://t.me/channel · newsletter.substack.com · myspace.com/tom", fontSize = 12.sp) })
+                OutlinedTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, modifier = Modifier.weight(2f), singleLine = true, placeholder = { Text("https://bsky.app/profile/handle · https://t.me/channel · newsletter.substack.com · harbor.host|<64-hex>", fontSize = 12.sp) })
                 OutlinedTextField(value = pollMin, onValueChange = { pollMin = it }, modifier = Modifier.width(96.dp), singleLine = true, label = { Text("Min") })
-                Button(onClick = { onAddBridge(bridgeUrl, includeSource, pollMin.toIntOrNull() ?: 60); bridgeUrl = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Add", fontFamily = FontFamily.Monospace) }
+                Button(onClick = { onAddBridge(bridgeUrl, includeSource, pollMin.toIntOrNull() ?: 60, tsMode); bridgeUrl = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Add", fontFamily = FontFamily.Monospace) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = includeSource, onCheckedChange = { includeSource = it })
-                    Text("Append source link", color = TextMute, fontSize = 12.sp)
+                    Text("Append source link", color = TextDim, fontSize = 12.sp)
                 }
-                OutlinedTextField(value = backupPass, onValueChange = { backupPass = it }, modifier = Modifier.width(240.dp), singleLine = true, placeholder = { Text("Backup passphrase (8+ chars)", fontSize = 11.sp) })
+                OutlinedButton(
+                    onClick = {
+                        tsMode = if (tsMode == BridgeTimestampMode.BRIDGED_TIME) {
+                            BridgeTimestampMode.MATCHED_TIME
+                        } else {
+                            BridgeTimestampMode.BRIDGED_TIME
+                        }
+                    },
+                ) {
+                    Text("Time: ${tsMode.shortLabel}", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                }
+                OutlinedTextField(value = backupPass, onValueChange = { backupPass = it }, modifier = Modifier.width(220.dp), singleLine = true, placeholder = { Text("Backup passphrase (8+ chars)", fontSize = 11.sp) })
                 OutlinedButton(onClick = { scope.launch { val file = withContext(Dispatchers.IO) { pickLocalFile("Import .tpost-bridge Backup") }; if (file != null) onImportBridge(file, backupPass) } }) { Text("Import .tpost-bridge", fontSize = 11.sp) }
             }
             Spacer(Modifier.height(14.dp))
             state.bridges.forEach { b ->
+                val nextMode = if (b.timestampModeEnum == BridgeTimestampMode.BRIDGED_TIME) {
+                    BridgeTimestampMode.MATCHED_TIME
+                } else {
+                    BridgeTimestampMode.BRIDGED_TIME
+                }
                 SectionCard {
                     val npub = runCatching { Nip19.hexToNpub(b.nostrPubkeyHex) }.getOrDefault(b.nostrPubkeyHex)
                     Text("${b.platform.displayName.uppercase()} · ${b.displayName} (${if (b.enabled) "ACTIVE" else "PAUSED"})", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 13.sp)
-                    Text("Source: ${b.canonicalUrl} · every ${b.pollIntervalMinutes}m · ${b.syncedPostCount} synced", fontFamily = FontFamily.Monospace, color = TextMute, fontSize = 11.sp)
+                    Text("Source: ${b.canonicalUrl} · every ${b.pollIntervalMinutes}m · ${b.syncedPostCount} synced · Time: ${b.timestampModeEnum.shortLabel}", fontFamily = FontFamily.Monospace, color = TextDim, fontSize = 11.sp)
                     Text("Bridge npub: ${npub.take(28)}…", fontFamily = FontFamily.Monospace, color = TextMute, fontSize = 11.sp)
-                    b.lastStatus?.let { Text("Last sync: $it", fontFamily = FontFamily.Monospace, color = GreenOk, fontSize = 11.sp) }
+                    b.lastStatus?.let { Text("Last sync: $it", fontFamily = FontFamily.Monospace, color = AccentBony, fontSize = 11.sp) }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onSyncBridge(b.id) }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Sync Now", fontSize = 11.sp) }
+                        Button(onClick = { onSyncBridge(b.id) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Sync Now", fontSize = 11.sp) }
                         OutlinedButton(onClick = { onToggleBridge(b.id, !b.enabled) }) { Text(if (b.enabled) "Pause" else "Resume", fontSize = 11.sp) }
+                        OutlinedButton(onClick = { onToggleBridgeTimestampMode(b.id, nextMode) }) { Text("Time: ${b.timestampModeEnum.shortLabel}", fontSize = 11.sp) }
                         OutlinedButton(onClick = { scope.launch { val s = FacebookBridgeBackupCrypto.suggestedFileName(b.displayName, b.platform); val f = withContext(Dispatchers.IO) { pickLocalFile("Export .tpost-bridge Backup", saveMode = true, defaultName = s) }; if (f != null) onExportBridge(b.id, backupPass, f) } }) { Text("Export Backup", fontSize = 11.sp) }
-                        OutlinedButton(onClick = { onRemoveBridge(b.id) }) { Text("Delete", fontSize = 11.sp, color = AccentCoral) }
+                        OutlinedButton(onClick = { onRemoveBridge(b.id) }) { Text("Delete", fontSize = 11.sp, color = DangerCoral) }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
             }
         }
-        1 -> NoteComposerSection(false, state.scheduledNotes.filter { !it.isDms }, onComposeNote, onPublishNoteNow, onCancelNote, onDeleteNote)
-        2 -> {
+        1 -> {
+            var content by remember { mutableStateOf("") }
+            var cw by remember { mutableStateOf("") }
+            val files = remember { mutableStateListOf<String>() }
+
+            SectionTitle("OUTBOX (QUEUE & AUTO-SEND WHEN CONNECTED)")
+            OutlinedTextField(value = content, onValueChange = { content = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, label = { Text("Note content") })
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = cw, onValueChange = { cw = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Content Warning (optional)") })
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val chosen = withContext(Dispatchers.IO) { pickLocalFile("Attach Media for Outbox") }
+                        if (chosen != null) files += chosen.absolutePath
+                    }
+                }) { Text(if (files.isEmpty()) "Attach Media…" else "${files.size} file(s) attached", fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                if (files.isNotEmpty()) {
+                    OutlinedButton(onClick = { files.clear() }) { Text("Clear", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = DangerCoral) }
+                }
+                Button(
+                    enabled = content.isNotBlank() || files.isNotEmpty(),
+                    onClick = {
+                        onQueueOutbox(content, cw, files.toList())
+                        content = ""
+                        cw = ""
+                        files.clear()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark),
+                ) { Text("Queue Post", fontFamily = FontFamily.Monospace) }
+            }
+            Spacer(Modifier.height(14.dp))
+            if (state.outboxPosts.isEmpty()) {
+                Text("No queued Outbox posts.", color = TextDim, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            } else {
+                state.outboxPosts.forEach { p ->
+                    SectionCard {
+                        val statusColor = when (p.status) {
+                            DesktopOutboxPost.STATUS_SENT -> AccentBony
+                            DesktopOutboxPost.STATUS_FAILED -> DangerCoral
+                            else -> WarnAmber
+                        }
+                        Text("[${p.status}]" + if (p.attachmentPaths.isNotEmpty()) " · ${p.attachmentPaths.size} attachment(s)" else "", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = statusColor, fontSize = 12.sp)
+                        Text(p.content.ifBlank { "(media only)" }, color = TextPrimary, fontSize = 13.sp)
+                        p.lastError?.let { Text("Error: $it", fontFamily = FontFamily.Monospace, color = DangerCoral, fontSize = 11.sp) }
+                        p.publishedEventId?.let { Text("Event ID: $it", fontFamily = FontFamily.Monospace, color = AccentBony, fontSize = 11.sp) }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (p.status != DesktopOutboxPost.STATUS_SENT) {
+                                Button(onClick = { onSendOutboxNow(p.id) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) {
+                                    Text(if (p.status == DesktopOutboxPost.STATUS_FAILED) "Retry Now" else "Send Now", fontSize = 11.sp)
+                                }
+                            }
+                            OutlinedButton(onClick = { onDeleteOutbox(p.id) }) { Text("Delete", fontSize = 11.sp, color = DangerCoral) }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+        2 -> NoteComposerSection(false, state.scheduledNotes.filter { !it.isDms }, onComposeNote, onPublishNoteNow, onCancelNote, onDeleteNote)
+        3 -> {
             val dms = state.deadManSwitch
             var hoursText by remember(dms.intervalHours) { mutableStateOf(dms.intervalHours.toString()) }
             var hidden by remember(dms.hidden) { mutableStateOf(dms.hidden) }
             SectionTitle("DEAD MAN'S SWITCH")
             SectionCard {
-                Text(if (dms.enabled) "ARMED — deadline: ${TimeFmt.format(Instant.ofEpochSecond(dms.deadlineSec()))}" else "DISARMED", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = if (dms.enabled) AccentCoral else TextMute)
-                Text("Last check-in: ${TimeFmt.format(Instant.ofEpochSecond(dms.lastCheckInSec))}", fontFamily = FontFamily.Monospace, color = TextMute, fontSize = 11.sp)
+                Text(if (dms.enabled) "ARMED — deadline: ${TimeFmt.format(Instant.ofEpochSecond(dms.deadlineSec()))}" else "DISARMED", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = if (dms.enabled) DangerCoral else TextDim)
+                Text("Last check-in: ${TimeFmt.format(Instant.ofEpochSecond(dms.lastCheckInSec))}", fontFamily = FontFamily.Monospace, color = TextDim, fontSize = 11.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(value = hoursText, onValueChange = { hoursText = it }, modifier = Modifier.width(120.dp), singleLine = true, label = { Text("Hours") })
                     Checkbox(checked = hidden, onCheckedChange = { hidden = it })
-                    Text("Stealth-hide count", color = TextMute, fontSize = 12.sp)
-                    Button(onClick = { onArmDms(!dms.enabled, hoursText.toIntOrNull() ?: 72, hidden) }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text(if (dms.enabled) "Disarm" else "Arm Switch", fontFamily = FontFamily.Monospace) }
+                    Text("Stealth-hide count", color = TextDim, fontSize = 12.sp)
+                    Button(onClick = { onArmDms(!dms.enabled, hoursText.toIntOrNull() ?: 72, hidden) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text(if (dms.enabled) "Disarm" else "Arm Switch", fontFamily = FontFamily.Monospace) }
                     OutlinedButton(onClick = onCheckInDms) { Text("Check In Now", fontFamily = FontFamily.Monospace) }
                 }
             }
@@ -707,8 +1044,8 @@ private fun NoteComposerSection(
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Checkbox(checked = pollOn, onCheckedChange = { pollOn = it })
-        Text("NIP-88 Poll", color = TextMute, fontSize = 12.sp)
-        if (pollOn) { Checkbox(checked = pollMulti, onCheckedChange = { pollMulti = it }); Text("Multiple choice", color = TextMute, fontSize = 12.sp) }
+        Text("NIP-88 Poll", color = TextDim, fontSize = 12.sp)
+        if (pollOn) { Checkbox(checked = pollMulti, onCheckedChange = { pollMulti = it }); Text("Multiple choice", color = TextDim, fontSize = 12.sp) }
     }
     if (pollOn) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -718,7 +1055,7 @@ private fun NoteComposerSection(
         }
         Spacer(Modifier.height(6.dp))
     }
-    Button(onClick = { onCompose(content, mediaUrls, cw, hashtags, pollOn, listOf(pollOpt1, pollOpt2, pollOpt3).filter { it.isNotBlank() }, pollMulti, delayMin.toLongOrNull() ?: 60L, isDms); content = ""; mediaUrls = ""; cw = ""; hashtags = ""; pollOpt1 = ""; pollOpt2 = ""; pollOpt3 = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) {
+    Button(onClick = { onCompose(content, mediaUrls, cw, hashtags, pollOn, listOf(pollOpt1, pollOpt2, pollOpt3).filter { it.isNotBlank() }, pollMulti, delayMin.toLongOrNull() ?: 60L, isDms); content = ""; mediaUrls = ""; cw = ""; hashtags = ""; pollOpt1 = ""; pollOpt2 = ""; pollOpt3 = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) {
         Text(if (isDms) "Queue DMS Note" else "Schedule Note", fontFamily = FontFamily.Monospace)
     }
 
@@ -726,13 +1063,13 @@ private fun NoteComposerSection(
     notes.forEach { n ->
         SectionCard {
             val whenStr = if (n.isDms) "Fires on DMS expiry" else "Scheduled: ${TimeFmt.format(Instant.ofEpochSecond(n.scheduledForSec))}"
-            Text("[${n.status}] $whenStr" + if (n.pollEnabled) " · POLL" else "", fontFamily = FontFamily.Monospace, color = if (n.status == DesktopScheduledNoteRecord.STATUS_PUBLISHED) GreenOk else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("[${n.status}] $whenStr" + if (n.pollEnabled) " · POLL" else "", fontFamily = FontFamily.Monospace, color = if (n.status == DesktopScheduledNoteRecord.STATUS_PUBLISHED) AccentBony else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(n.content.take(240), color = TextPrimary, fontSize = 13.sp)
-            n.publishedEventId?.let { Text("Event ID: $it", fontFamily = FontFamily.Monospace, color = GreenOk, fontSize = 11.sp) }
-            n.lastError?.let { Text("Error: $it", fontFamily = FontFamily.Monospace, color = AccentCoral, fontSize = 11.sp) }
+            n.publishedEventId?.let { Text("Event ID: $it", fontFamily = FontFamily.Monospace, color = AccentBony, fontSize = 11.sp) }
+            n.lastError?.let { Text("Error: $it", fontFamily = FontFamily.Monospace, color = DangerCoral, fontSize = 11.sp) }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (n.status != DesktopScheduledNoteRecord.STATUS_PUBLISHED) Button(onClick = { onPublishNow(n.id) }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Publish Now", fontSize = 11.sp) }
+                if (n.status != DesktopScheduledNoteRecord.STATUS_PUBLISHED) Button(onClick = { onPublishNow(n.id) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Publish Now", fontSize = 11.sp) }
                 if (n.status == DesktopScheduledNoteRecord.STATUS_PENDING) OutlinedButton(onClick = { onCancel(n.id) }) { Text("Cancel", fontSize = 11.sp) }
                 OutlinedButton(onClick = { onDelete(n.id) }) { Text("Delete", fontSize = 11.sp) }
             }
@@ -780,7 +1117,7 @@ private fun SettingsTab(
     SectionTitle("ACCOUNTS & ENCRYPTED KEY VAULT")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(value = acctLabel, onValueChange = { acctLabel = it }, modifier = Modifier.weight(1f), singleLine = true, placeholder = { Text("Account label (optional)") })
-        Button(onClick = { onGenerateAccount(acctLabel); acctLabel = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Generate Keypair", fontFamily = FontFamily.Monospace) }
+        Button(onClick = { onGenerateAccount(acctLabel); acctLabel = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Generate Keypair", fontFamily = FontFamily.Monospace) }
     }
     Spacer(Modifier.height(6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -791,15 +1128,15 @@ private fun SettingsTab(
     state.accounts.forEach { a ->
         val active = a.pubkeyHex == state.activePubkeyHex
         SectionCard {
-            Text("${a.label} ${if (active) "[ACTIVE]" else ""}", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = if (active) GreenOk else TextPrimary)
-            Text(a.npub, fontFamily = FontFamily.Monospace, color = TextMute, fontSize = 11.sp)
+            Text("${a.label} ${if (active) "[ACTIVE]" else ""}", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = if (active) AccentBony else TextPrimary)
+            Text(a.npub, fontFamily = FontFamily.Monospace, color = TextDim, fontSize = 11.sp)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!active) OutlinedButton(onClick = { onSelectAccount(a.pubkeyHex) }) { Text("Use", fontSize = 11.sp) }
                 OutlinedButton(onClick = { onCopyNpub(a.npub) }) { Text("Copy npub", fontSize = 11.sp) }
                 OutlinedButton(onClick = { onCopyNsec(a.pubkeyHex) }) { Text("Copy nsec", fontSize = 11.sp) }
                 OutlinedButton(onClick = { onSelfSign(a.pubkeyHex) }) { Text("Schnorr Check", fontSize = 11.sp) }
-                OutlinedButton(onClick = { onRemoveAccount(a.pubkeyHex) }) { Text("Remove", fontSize = 11.sp, color = AccentCoral) }
+                OutlinedButton(onClick = { onRemoveAccount(a.pubkeyHex) }) { Text("Remove", fontSize = 11.sp, color = DangerCoral) }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -809,7 +1146,7 @@ private fun SettingsTab(
     SectionTitle("NOSTR RELAYS (${state.relays.size})")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(value = relayInput, onValueChange = { relayInput = it }, modifier = Modifier.weight(1f), singleLine = true, placeholder = { Text("wss://relay.damus.io") })
-        Button(onClick = { onAddRelay(relayInput); relayInput = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Add") }
+        Button(onClick = { onAddRelay(relayInput); relayInput = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Add") }
         OutlinedButton(onClick = onResetRelays) { Text("Reset Defaults") }
     }
     Spacer(Modifier.height(6.dp))
@@ -824,14 +1161,14 @@ private fun SettingsTab(
     SectionTitle("BLOSSOM SERVERS (${state.blossomServers.size})")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(value = blossomInput, onValueChange = { blossomInput = it }, modifier = Modifier.weight(1f), singleLine = true, placeholder = { Text("https://blossom.primal.net") })
-        Button(onClick = { onAddBlossom(blossomInput); blossomInput = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Add") }
+        Button(onClick = { onAddBlossom(blossomInput); blossomInput = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Add") }
         OutlinedButton(onClick = onPublishBlossomList) { Text("Publish BUD-03 (10063)", fontSize = 11.sp) }
     }
     Spacer(Modifier.height(6.dp))
     state.blossomServers.forEach { srv ->
         val isDef = srv == state.defaultBlossomServer
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(srv + if (isDef) " [DEFAULT]" else "", fontFamily = FontFamily.Monospace, color = if (isDef) GreenOk else TextPrimary, fontSize = 12.sp)
+            Text(srv + if (isDef) " [DEFAULT]" else "", fontFamily = FontFamily.Monospace, color = if (isDef) AccentBony else TextPrimary, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!isDef) OutlinedButton(onClick = { onSetDefaultBlossom(srv) }) { Text("Set Default", fontSize = 11.sp) }
                 OutlinedButton(onClick = { onRemoveBlossom(srv) }) { Text("Remove", fontSize = 11.sp) }
@@ -846,7 +1183,7 @@ private fun SettingsTab(
         Text("Require Tor (fail-closed kill-switch)", color = TextPrimary, fontSize = 12.sp)
         OutlinedTextField(value = torHost, onValueChange = { torHost = it }, modifier = Modifier.width(130.dp), singleLine = true, label = { Text("Host") })
         OutlinedTextField(value = torPort, onValueChange = { torPort = it }, modifier = Modifier.width(90.dp), singleLine = true, label = { Text("Port") })
-        Button(onClick = { onSaveTor(torReq, torHost, torPort.toIntOrNull() ?: 9050) }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Save Tor") }
+        Button(onClick = { onSaveTor(torReq, torHost, torPort.toIntOrNull() ?: 9050) }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Save Tor") }
         OutlinedButton(onClick = onProbeTor) { Text("Probe Local Tor") }
     }
 
@@ -854,10 +1191,10 @@ private fun SettingsTab(
     SectionTitle("SECURITY: PIN LOCK, DECOY NOTES & DURESS WIPE")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(value = pinInput, onValueChange = { pinInput = it }, modifier = Modifier.width(180.dp), singleLine = true, placeholder = { Text("New PIN (4+ chars)") })
-        Button(onClick = { onSetPin(pinInput); pinInput = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentCoral)) { Text("Set PIN") }
+        Button(onClick = { onSetPin(pinInput); pinInput = "" }, colors = ButtonDefaults.buttonColors(containerColor = AccentBony, contentColor = BgDark)) { Text("Set PIN") }
         if (state.security.pinEnabled) OutlinedButton(onClick = onClearPin) { Text("Clear PIN") }
         Spacer(Modifier.width(16.dp))
-        OutlinedButton(onClick = onDuressWipe) { Text("DURESS WIPE ALL", color = AccentCoral, fontFamily = FontFamily.Monospace) }
+        OutlinedButton(onClick = onDuressWipe) { Text("DURESS WIPE ALL", color = DangerCoral, fontFamily = FontFamily.Monospace) }
     }
     Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -867,7 +1204,7 @@ private fun SettingsTab(
     }
     state.security.decoyNotes.forEach { d ->
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${d.title}: ${d.body.take(80)}", color = TextMute, fontSize = 12.sp)
+            Text("${d.title}: ${d.body.take(80)}", color = TextDim, fontSize = 12.sp)
             OutlinedButton(onClick = { onDeleteDecoy(d.id) }) { Text("Delete", fontSize = 11.sp) }
         }
     }
@@ -875,7 +1212,7 @@ private fun SettingsTab(
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, fontFamily = FontFamily.Monospace, color = AccentCoral, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    Text(text, fontFamily = FontFamily.Monospace, color = AccentBony, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
 }
 

@@ -59,10 +59,18 @@ class AlpineServerTest {
 
             val sha = "a".repeat(64)
             assertTrue(post("/api/media/link", """{"url":"https://blossom.primal.net/$sha.jpg"}""").second.contains(sha))
+            val (_, fBody) = post("/api/media/folders/create", """{"name":"Uploads"}""")
+            val folderId = Regex(""""id":"([^"]+)"""").find(fBody)!!.groupValues[1]
+            assertEquals(200, post("/api/media/move", """{"sha256":"$sha","targetFolderId":"$folderId"}""").first)
 
             val (_, bBody) = post("/api/bridges/add", """{"url":"https://bsky.app/profile/alice.bsky.social"}""")
             val bridgeId = Regex(""""id":"([^"]+)"""").find(bBody)!!.groupValues[1]
+            assertEquals(200, post("/api/bridges/timestamp", """{"id":"$bridgeId","timestampMode":"matched"}""").first)
             assertTrue(post("/api/bridges/sync", """{"id":"$bridgeId"}""").second.contains("Published 1"))
+
+            val (_, oBody) = post("/api/outbox/queue", """{"content":"Queued from Alpine"}""")
+            val outboxId = Regex(""""id":"([^"]+)"""").find(oBody)!!.groupValues[1]
+            assertTrue(post("/api/outbox/send", """{"id":"$outboxId"}""").second.contains("\"ok\":true"))
 
             val (_, nBody) = post("/api/notes/compose", """{"content":"Scheduled from Alpine","contentWarning":"cw","delayMinutes":5}""")
             val noteId = Regex(""""id":"([^"]+)"""").find(nBody)!!.groupValues[1]

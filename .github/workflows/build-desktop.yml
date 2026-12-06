@@ -1,9 +1,10 @@
 name: Build Linux & Alpine Packages
 
+# Tagged v* releases build and publish these Linux packages atomically via
+# .github/workflows/build-release.yml ("Release APK Matrix") alongside the
+# Android APK so Zapstore and GitHub Releases never race. Keep this workflow
+# for manual on-demand Linux package builds.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 jobs:
@@ -21,7 +22,10 @@ jobs:
             | sudo tar -xz -C /usr/local/bin nfpm
           nfpm --version
       - name: Build multi-arch .deb, .rpm, and Alpine .apk packages
-        run: bash scripts/package-linux.sh dist/linux
+        run: |
+          chmod +x gradlew scripts/*.sh packaging/bin/*.sh
+          bash scripts/package-linux.sh dist/linux
+          bash scripts/verify-package-deps.sh dist/linux
       - uses: actions/upload-artifact@v4
         with:
           name: tpost-linux-packages

@@ -72,6 +72,16 @@ compose.desktop {
 
 // Stages all runtime JARs (including arch-specific Skiko native runtime) into
 // build/linux-stage/<desktopArch>/lib so nFPM & Flatpak can package both x64 and arm64 cleanly.
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes(
+            "Main-Class" to "social.tbone.desktop.DesktopMainKt",
+            "Implementation-Title" to "T-Post Desktop",
+            "Implementation-Version" to appVersionName,
+        )
+    }
+}
+
 tasks.register<Sync>("stageLinuxDist") {
     group = "distribution"
     description = "Stages T-Post Desktop runtime JARs for nFPM (.deb/.rpm) and Flatpak packaging."

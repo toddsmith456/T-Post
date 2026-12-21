@@ -5,8 +5,10 @@ package social.tbone.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.os.Build
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -101,14 +103,30 @@ object MediaProcessor {
     private const val AUDIO_COMPRESSED_MIME = "audio/mp4"
     private const val AUDIO_COMPRESSED_EXT = "m4a"
 
+    /** MIME types that identify a HEIF-family source (Apple photos). */
+    private val HEIC_MIMES = setOf("image/heic", "image/heif")
+
     /** Re-encodes an image URI to a clean JPEG and reports it as such. */
     suspend fun prepareImageMedia(
         context: Context,
         uri: Uri,
         maxBytes: Long? = null,
         compress: Boolean = true,
-    ): PreparedMedia? = prepareImageFile(context, uri, maxBytes, compress)
-        ?.let { PreparedMedia(it, IMAGE_MIME, IMAGE_EXT) }
+    ): PreparedMedia? {
+        prepareImageFile(context, uri, maxBytes, compress)
+            ?.let { return PreparedMedia(it, IMAGE_MIME, IMAGE_EXT) }
+        // HEIC that this device cannot decode (API < 31, or a file ImageDecoder
+        // rejects) still uploads: send the original bytes with their own MIME
+        // type instead of failing outright.
+        if (maxBytes == null && isHeicSource(context, uri)) {
+            val extension = MimeTypes.extensionFromFileName(sourceNameOf(context, uri))
+                .ifBlank { "heic" }
+            val mime = sourceMimeOf(context, uri)?.takeIf { it in HEIC_MIMES } ?: "image/heic"
+            copyToCache(context, uri, extension, "tbone_heic")
+                ?.let { return PreparedMedia(it, mime, extension) }
+        }
+        return null
+    }
 
     /**
      * Prepares a video for upload. Media3 Transformer is tried first when
@@ -363,16 +381,23 @@ object MediaProcessor {
                 ?: return@runCatching null
             val orientation = readExifOrientation(context, uri)
 
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(src, 0, src.size, bounds)
-
-            var sample = 1
-            while (bounds.outWidth / sample > MAX_IMAGE_DIMENSION ||
-                bounds.outHeight / sample > MAX_IMAGE_DIMENSION
-            ) sample *= 2
-
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            var bmp = BitmapFactory.decodeByteArray(src, 0, src.size, opts) ?: return@runCatching null
+            val decoded: Bitmap = if (isHeicSource(context, uri)) {
+                // HEIC: BitmapFactory cannot decode it — ImageDecoder (API 31+)
+                // can. Decoding at full size is fine; the cap below matches the
+                // sample-size path for other formats.
+                decodeHeicBitmap(context, uri) ?: return@runCatching null
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(src, 0, src.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > MAX_IMAGE_DIMENSION ||
+                    bounds.outHeight / sample > MAX_IMAGE_DIMENSION
+                ) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(src, 0, src.size, opts)
+                    ?: return@runCatching null
+            }
+            var bmp = downscaleToLimit(decoded)
             bmp = applyOrientation(bmp, orientation)
 
             val out = File(context.cacheDir, "tbone_media_${System.currentTimeMillis()}.jpg")
@@ -754,6 +779,44 @@ object MediaProcessor {
             )
         } ?: ExifInterface.ORIENTATION_NORMAL
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    /** True when the source declares itself (by MIME or extension) as HEIF-family. */
+    private fun isHeicSource(context: Context, uri: Uri): Boolean {
+        val mime = sourceMimeOf(context, uri)
+        if (mime != null && mime in HEIC_MIMES) return true
+        val extension = MimeTypes.extensionFromFileName(sourceNameOf(context, uri))
+        return extension == "heic" || extension == "heif"
+    }
+
+    /**
+     * Decodes a HEIC/HEIF source with [ImageDecoder] — HEIF support arrived in
+     * API 31. Returns null when the platform cannot decode it; [prepareImageMedia]
+     * then uploads the original bytes instead of failing.
+     */
+    private fun decodeHeicBitmap(context: Context, uri: Uri): Bitmap? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        return runCatching {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            // Software allocation: the JPEG re-encode below reads the pixels back.
+            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        }.getOrNull()
+    }
+
+    /** Caps the longest side at [MAX_IMAGE_DIMENSION], matching the sample-size path. */
+    private fun downscaleToLimit(bmp: Bitmap): Bitmap {
+        if (bmp.width <= MAX_IMAGE_DIMENSION && bmp.height <= MAX_IMAGE_DIMENSION) return bmp
+        val scale = MAX_IMAGE_DIMENSION.toFloat() / maxOf(bmp.width, bmp.height)
+        val scaled = Bitmap.createScaledBitmap(
+            bmp,
+            (bmp.width * scale).toInt().coerceAtLeast(1),
+            (bmp.height * scale).toInt().coerceAtLeast(1),
+            true,
+        )
+        if (scaled != bmp) bmp.recycle()
+        return scaled
+    }
 
     private fun applyOrientation(bmp: Bitmap, orientation: Int): Bitmap {
         val matrix = Matrix()

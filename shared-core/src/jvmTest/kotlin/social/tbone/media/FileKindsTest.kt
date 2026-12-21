@@ -49,6 +49,8 @@ class FileKindsTest {
     fun `mime is never blank because blossom validates content-type`() {
         assertEquals("application/pdf", FileKinds.mimeFor(null, "a.pdf"))
         assertEquals("video/quicktime", FileKinds.mimeFor("", "a.mov"))
+        assertEquals("image/heic", FileKinds.mimeFor(null, "a.heic"))
+        assertEquals("image/heif", FileKinds.mimeFor(null, "photo.HEIF"))
         assertEquals(FileKinds.OCTET_STREAM, FileKinds.mimeFor(null, "a.unknownextension"))
         // A declared MIME always wins — it describes the bytes, not the name.
         assertEquals("image/heic", FileKinds.mimeFor("image/heic", "renamed.jpg"))

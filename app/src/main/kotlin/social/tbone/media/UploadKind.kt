@@ -26,7 +26,7 @@ enum class UploadKind(
     /** MIME filter handed to the system file picker. */
     val pickerMimes: Array<String>
         get() = when (this) {
-            IMAGE -> arrayOf("image/*")
+            IMAGE -> arrayOf("image/*", "image/heic", "image/heif")
             VIDEO -> arrayOf("video/*")
             AUDIO -> arrayOf("audio/*")
             FILE -> arrayOf("*/*")

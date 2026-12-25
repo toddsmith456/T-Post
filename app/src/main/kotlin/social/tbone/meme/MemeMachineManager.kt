@@ -55,7 +55,6 @@ class MemeMachineManager @Inject constructor(
     private val appSettings: AppSettings,
     private val accountRepository: AccountRepository,
     private val signerFactory: NostrSignerFactory,
-    private val mediaProcessor: MediaProcessor,
     private val blossomUploader: BlossomUploader,
     private val relayPublisher: BridgeRelayPublisher,
     private val alarmScheduler: MemeMachineAlarmScheduler,
@@ -226,7 +225,7 @@ class MemeMachineManager @Inject constructor(
             ?: error("No signing key available for this account")
 
         val displayName = file.name
-        val prepared: PreparedMedia = mediaProcessor.prepareImageMedia(
+        val prepared: PreparedMedia = MediaProcessor.prepareImageMedia(
             context,
             Uri.fromFile(file),
             compress = appSettings.blossomCompress.value,

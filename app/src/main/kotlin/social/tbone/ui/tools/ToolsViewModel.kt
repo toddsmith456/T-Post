@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import social.tbone.bridge.FacebookBridgeManager
 import social.tbone.db.ScheduledNoteEntity
+import social.tbone.meme.MemeMachineConfig
 import social.tbone.meme.MemeMachineManager
 import social.tbone.schedule.ScheduledNoteManager
 import social.tbone.settings.AppSettings
@@ -27,7 +28,7 @@ data class ToolsSummary(
     val memeMachinePostedCount: Int = 0,
 )
 
-private class MemeFlowTriple(
+private class ToolsBridgeTriple(
     val bridges: List<social.tbone.db.FacebookBridgeEntity>,
     val scheduled: List<ScheduledNoteEntity>,
     val dmsNotes: List<ScheduledNoteEntity>,
@@ -42,14 +43,17 @@ class ToolsViewModel @Inject constructor(
     appSettings: AppSettings,
 ) : ViewModel() {
 
-    val summary: StateFlow<ToolsSummary> = combine(
+    private val bridgeSummary: StateFlow<ToolsBridgeTriple> = combine(
         bridgeManager.observeBridges(),
         scheduledNoteManager.observeScheduledNotes(),
         scheduledNoteManager.observeDeadManSwitchNotes(),
         memeMachineManager.config,
     ) { bridges, scheduled, dmsNotes, meme ->
-        MemeFlowTriple(bridges, scheduled, dmsNotes, meme)
-    }.combine(
+        ToolsBridgeTriple(bridges, scheduled, dmsNotes, meme)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ToolsBridgeTriple(emptyList(), emptyList(), emptyList(), MemeMachineConfig()))
+
+    val summary: StateFlow<ToolsSummary> = combine(
+        bridgeSummary,
         appSettings.dmsEnabled,
         appSettings.dmsHidden,
     ) { triple, dmsEnabled, dmsHidden ->

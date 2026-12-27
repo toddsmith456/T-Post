@@ -116,6 +116,30 @@ object MemeMachine {
         return pendingSlots(config, nowMs, zone).firstOrNull { it.fireAtSec <= nowSec }
     }
 
+    /**
+     * The earliest pending slot across today and [lookaheadDays] days ahead —
+     * including slots whose fire time has already passed. Returns null when no
+     * pending slot exists in the window.
+     *
+     * Used by the alarm scheduler to decide what to arm the machine for:
+     * pending overdue slots must never be silently dropped (the machine was
+     * off, the device was killed, ...), so the alarm fires for the earliest
+     * pending slot even when it is in the past and [MemeMachine.nextDueSlot]
+     * will then publish it.
+     */
+    fun nextArmSlot(config: MemeMachineConfig, nowMs: Long, zone: ZoneId, lookaheadDays: Int = 2): MemeMachineSlot? {
+        val now = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMs), zone)
+        val today = now.toLocalDate()
+        var offset = 0
+        while (offset <= lookaheadDays) {
+            val slots = slotsForDay(config, today.plusDays(offset.toLong()), zone)
+            val pending = slots.filter { slot -> slot.key > (config.lastPostedSlotKey ?: "") }
+            if (pending.isNotEmpty()) return pending.minBy { it.fireAtSec }
+            offset++
+        }
+        return null
+    }
+
     /** True when the queue is empty — the machine must stop posting and notify the user. */
     fun isExhausted(config: MemeMachineConfig): Boolean = config.enabled && config.queue.isEmpty()
 

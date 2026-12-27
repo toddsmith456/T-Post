@@ -2,6 +2,7 @@ package social.tbone.meme
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,6 +90,28 @@ class MemeMachineTest {
         // All of the next day's slots are newer than the last posted key
         assertEquals(4, MemeMachine.pendingSlots(cfg, ZonedDateTime.of(friday, java.time.LocalTime.of(7, 30), zone).toInstant().toEpochMilli(), zone).size)
         assertTrue(allSlots.all { it.key > "2026-12-25#3" })
+    }
+
+    @Test
+    fun nextArmSlotCatchesOverdueSlotsAndUnblocksTomorrow() {
+        val cfg = config() // 4 slots/day, 7:00-19:00 window, all days
+        // Machine was off at 8:20, now it is 9:00: the 8:30 slot is pending and past.
+        val now = ZonedDateTime.of(java.time.LocalDate.of(2026, 12, 25), java.time.LocalTime.of(9, 0), zone)
+            .toInstant().toEpochMilli()
+        val due = MemeMachine.nextArmSlot(cfg, now, zone)
+        assertEquals("2026-12-25#0", due?.key)
+        // Once the 8:30 slot is posted, arming moves to the next pending one.
+        val posted = cfg.copy(lastPostedSlotKey = "2026-12-25#0", postedCount = 1)
+        val next = MemeMachine.nextArmSlot(posted, now, zone)
+        assertEquals("2026-12-25#1", next?.key)
+        // All of today's slots are posted -> next arm day slot.
+        val allPosted = cfg.copy(lastPostedSlotKey = "2026-12-25#3", postedCount = 4)
+        val tomorrow = MemeMachine.nextArmSlot(allPosted, now, zone)
+        assertNotEquals("2026-12-25#0", tomorrow?.key)
+        assertTrue(tomorrow!!.key.startsWith("2026-12-26"))
+        // Nothing pending on any selected day in the lookahead -> null.
+        val emptyMask = cfg.copy(daysMask = 0)
+        assertNull(MemeMachine.nextArmSlot(emptyMask, now, zone))
     }
 
     @Test

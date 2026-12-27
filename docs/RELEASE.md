@@ -209,3 +209,18 @@ full `v<version>` release. The tag must match `versionName` in
 4. **Signing identity check** — the APK must verify and carry the pinned release certificate (if `RELEASE_CERT_SHA256` is set) and the `social.tpost` package name.
 5. **Unit tests** — `./gradlew :app:testDebugUnitTest`; the release aborts on failure.
 6. **Publish** — one release APK named `T-Post-<tag>-release.apk` plus `SHA256SUMS.txt`. No debug APK.
+
+## Platform-coverage gate
+
+Releasing should not ship a feature on one OS that quietly doesn't make sense
+on the others. Before the release builds, the build runs a platform-coverage
+check (`scripts/platform-coverage-check.sh`).
+
+The check looks at the feature areas this change adds. If your change adds a
+new feature area that only ships on Android, Desktop or Alpine (i.e. not
+everywhere shared-core covers), the build stops unless `docs/platform-coverage.md`
+contains the reason that's okay. If the feature should work everywhere, the
+honest fix is to put it in `shared-core` instead of writing an excuse.
+
+Everything else (changes to existing areas, stats, scripts, docs) passes
+without any entry.

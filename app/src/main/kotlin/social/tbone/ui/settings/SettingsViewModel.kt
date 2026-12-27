@@ -302,6 +302,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { appSettings.setBlossomAudioCompress(enabled) }
     }
 
+    // ── per-tool MEDIA auto-save toggles ─────────────────────────────────────
+    // Tool id -> enabled? Default: every tool off.
+    val blossomAutoSave: StateFlow<Map<String, Boolean>> = appSettings.blossomAutoSave
+
+    fun setBlossomAutoSave(toolId: String, enabled: Boolean) {
+        viewModelScope.launch { appSettings.setBlossomAutoSave(toolId, enabled) }
+    }
+
     // ── screen time (parental) ───────────────────────────────────────────────
     val screenTimeEnabled: StateFlow<Boolean> = appSettings.screenTimeEnabled
     val screenTimeMinutes: StateFlow<Int> = appSettings.screenTimeMinutes

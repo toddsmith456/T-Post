@@ -22,6 +22,7 @@ import social.tbone.db.ScheduledNoteEntity
 import social.tbone.media.FileKinds
 import social.tbone.media.HeicMetadataStripper
 import social.tbone.media.MediaProcessor
+import social.tbone.media.BlossomAutoSave
 import social.tbone.media.PreparedMedia
 import social.tbone.media.VideoUploadQuality
 import social.tbone.media.blossom.BlossomClient
@@ -55,6 +56,7 @@ class ScheduledNoteManager @Inject constructor(
     private val appSettings: AppSettings,
     private val appLockManager: AppLockManager,
     private val scope: CoroutineScope,
+    private val blossomAutoSave: BlossomAutoSave,
 ) {
 
     private val publishMutex = Mutex()
@@ -384,6 +386,19 @@ class ScheduledNoteManager @Inject constructor(
                         ),
                     )
                 }
+            }
+
+            // Auto-save into the MEDIA app's folder when the toggle is on.
+            runCatching {
+                blossomAutoSave.saveIfEnabled(
+                    BlossomAutoSave.Tool.SCHEDULED_NOTES,
+                    url,
+                    mime,
+                    ext,
+                    prepared.file.length(),
+                    displayName.ifBlank { "$kind-${System.currentTimeMillis()}.${ext.ifBlank { "bin" }}" },
+                    sha256FromUrl(url) ?: runCatching { BlossomClient.sha256Hex(prepared.file) }.getOrNull(),
+                )
             }
 
             url

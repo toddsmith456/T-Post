@@ -25,6 +25,7 @@ import social.tbone.db.FacebookBridgeDao
 import social.tbone.db.FacebookBridgeEntity
 import social.tbone.db.FacebookBridgedPostEntity
 import social.tbone.media.AndroidDownloadedMedia
+import social.tbone.media.BlossomAutoSave
 import social.tbone.media.LinkedMediaDownloadRequest
 import social.tbone.media.LinkedMediaDownloader
 import social.tbone.media.MediaProcessor
@@ -87,6 +88,7 @@ class FacebookBridgeManager @Inject constructor(
     private val alarmScheduler: FacebookBridgeAlarmScheduler,
     private val appSettings: AppSettings,
     private val linkedMediaDownloader: LinkedMediaDownloader,
+    private val blossomAutoSave: BlossomAutoSave,
 ) {
 
     private val syncLocks = ConcurrentHashMap<Long, Mutex>()
@@ -1373,6 +1375,19 @@ class FacebookBridgeManager @Inject constructor(
                 )
             }
 
+            // Auto-save into the MEDIA app's folder when the toggle is on.
+            runCatching {
+                blossomAutoSave.saveIfEnabled(
+                    BlossomAutoSave.Tool.BRIDGE,
+                    blossomUrl,
+                    mime,
+                    ext,
+                    sizeBytes,
+                    "${prefix}-${System.currentTimeMillis()}.$ext",
+                    sha256,
+                )
+            }
+
             // Poster frame is best-effort: a missing thumbnail must not lose the video.
             val posterUrl = video.thumbnailUrl
                 ?.takeIf { it.startsWith("http") }
@@ -1486,6 +1501,19 @@ class FacebookBridgeManager @Inject constructor(
                 createdAt = System.currentTimeMillis(),
             )
             runCatching { blossomBlobDao.insert(blob) }
+
+            // Auto-save into the MEDIA app's folder when the toggle is on.
+            runCatching {
+                blossomAutoSave.saveIfEnabled(
+                    BlossomAutoSave.Tool.BRIDGE,
+                    blossomUrl,
+                    mime,
+                    ext,
+                    sizeBytes,
+                    "${prefix}-${System.currentTimeMillis()}.$ext",
+                    sha256,
+                )
+            }
 
             return UploadedBridgeMedia(
                 url = blossomUrl,

@@ -24,7 +24,9 @@ import social.tbone.bridge.BridgeRelayPublisher
 import social.tbone.media.FileKinds
 import social.tbone.media.MediaProcessor
 import social.tbone.media.PreparedMedia
+import social.tbone.media.BlossomAutoSave
 import social.tbone.media.blossom.BlossomUploader
+import social.tbone.media.blossom.BlossomClient
 import social.tbone.nostr.EventKind
 import social.tbone.nostr.UnsignedEvent
 import social.tbone.settings.AppSettings
@@ -58,6 +60,7 @@ class MemeMachineManager @Inject constructor(
     private val blossomUploader: BlossomUploader,
     private val relayPublisher: BridgeRelayPublisher,
     private val alarmScheduler: MemeMachineAlarmScheduler,
+    private val blossomAutoSave: BlossomAutoSave,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -282,6 +285,18 @@ class MemeMachineManager @Inject constructor(
             error("No relays accepted the event")
         }
         Timber.i("meme-machine: published slot %s → %s (%d relays)", due.key, signed.id.take(12), report.acceptedRelays.size)
+
+        // Auto-save the Blossom link into the MEDIA app when the toggle is on.
+        val sha256 = runCatching { BlossomClient.sha256Hex(prepared.file) }.getOrNull()
+        blossomAutoSave.saveIfEnabled(
+            BlossomAutoSave.Tool.MEME_MACHINE,
+            uploadedUrl,
+            mime,
+            ext,
+            prepared.file.length(),
+            displayName,
+            sha256,
+        )
     }
 
     // ── Notifications ────────────────────────────────────────────────────────

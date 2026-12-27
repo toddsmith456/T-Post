@@ -116,6 +116,9 @@ class AppSettings @Inject constructor(
         private val BLOSSOM_DEFAULT_SERVER = stringPreferencesKey("blossom_default_server")
         private val BLOSSOM_COMPRESS = booleanPreferencesKey("blossom_compress")
         private val BLOSSOM_AUDIO_COMPRESS = booleanPreferencesKey("blossom_audio_compress")
+        // Per-tool MEDIA auto-save toggles: tool id -> enabled (JSON map).
+        // Every tool defaults to OFF.
+        private val BLOSSOM_AUTO_SAVE = stringPreferencesKey("blossom_auto_save")
         private val BLOSSOM_POOL_SEEDED = intPreferencesKey("blossom_pool_seeded")
         private val MEME_MACHINE_CONFIG = stringPreferencesKey("meme_machine_config")
 
@@ -427,6 +430,13 @@ class AppSettings @Inject constructor(
     private val _blossomAudioCompress = MutableStateFlow(false)
     val blossomAudioCompress = _blossomAudioCompress.asStateFlow()
 
+    /** Per-tool MEDIA auto-save toggles (tool id -> enabled). Default: every tool OFF. */
+    private val _blossomAutoSave = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val blossomAutoSave = _blossomAutoSave.asStateFlow()
+
+    /** True when the given tool auto-saves every Blossom link it creates into MEDIA. */
+    fun blossomAutoSaveEnabled(toolId: String): Boolean = _blossomAutoSave.value[toolId] ?: false
+
     /** MEDIA gallery: sort key id ("date", "name", "size", "type"). */
     private val _mediaSort = MutableStateFlow("date")
     val mediaSort = _mediaSort.asStateFlow()
@@ -592,6 +602,9 @@ class AppSettings @Inject constructor(
                         ?.takeIf { it in storedServers }
                 _blossomCompress.value = prefs[BLOSSOM_COMPRESS] ?: true
                 _blossomAudioCompress.value = prefs[BLOSSOM_AUDIO_COMPRESS] ?: false
+                _blossomAutoSave.value = prefs[BLOSSOM_AUTO_SAVE]?.let { json ->
+                    runCatching { Json.decodeFromString<Map<String, Boolean>>(json) }.getOrNull()
+                } ?: emptyMap()
                 _blossomBeaverMode.value = prefs[BLOSSOM_BEAVER_MODE] ?: false
                 _mediaSort.value = prefs[MEDIA_SORT] ?: "date"
                 _mediaSortDescending.value = prefs[MEDIA_SORT_DESC] ?: true
@@ -891,6 +904,17 @@ class AppSettings @Inject constructor(
     suspend fun setBlossomAudioCompress(enabled: Boolean) {
         _blossomAudioCompress.value = enabled
         dataStore.edit { it[BLOSSOM_AUDIO_COMPRESS] = enabled }
+    }
+
+    /** Enables/disables the per-tool MEDIA auto-save toggle. */
+    suspend fun setBlossomAutoSave(toolId: String, enabled: Boolean) {
+        val next = _blossomAutoSave.value.toMutableMap()
+        next[toolId] = enabled
+        _blossomAutoSave.value = next
+        val json = runCatching { Json.encodeToString(next) }.getOrNull()
+        if (json != null) {
+            dataStore.edit { it[BLOSSOM_AUTO_SAVE] = json }
+        }
     }
 
     suspend fun setBlossomBeaverMode(enabled: Boolean) {

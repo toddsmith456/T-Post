@@ -27,12 +27,15 @@ jobs:
     steps:
       - name: Check out tag
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Privacy & no-webxdc gates (release aborts on failure)
+      - name: Privacy, no-WebXDC & platform-coverage gates (release aborts on failure)
         run: |
-          chmod +x scripts/privacy-check.sh scripts/no-webxdc-check.sh scripts/verify-release-version.sh scripts/build-android-matrix.sh
+          chmod +x scripts/privacy-check.sh scripts/no-webxdc-check.sh scripts/platform-coverage-check.sh scripts/verify-release-version.sh scripts/build-android-matrix.sh
           ./scripts/privacy-check.sh
           ./scripts/no-webxdc-check.sh
+          ./scripts/platform-coverage-check.sh
 
       - name: Release version/tag gate (release aborts on mismatch)
         id: version
@@ -147,14 +150,17 @@ jobs:
     steps:
       - name: Check out tag
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Privacy, no-webxdc, and version gates
+      - name: Privacy, no-webxdc, platform-coverage and version gates
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           chmod +x gradlew scripts/*.sh packaging/bin/*.sh
           ./scripts/privacy-check.sh
           ./scripts/no-webxdc-check.sh
+          ./scripts/platform-coverage-check.sh
           ./scripts/verify-release-version.sh
 
       - name: Set up JDK 17

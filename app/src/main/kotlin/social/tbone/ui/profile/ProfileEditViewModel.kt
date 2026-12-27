@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.tbone.account.AccountRepository
 import social.tbone.account.signer.NostrSignerFactory
+import social.tbone.media.BlossomAutoSave
+import social.tbone.media.blossom.BlossomClient
 import social.tbone.media.blossom.BlossomUploader
 import social.tbone.media.MediaProcessor
 import social.tbone.nostr.Event
@@ -44,6 +46,7 @@ class ProfileEditViewModel @Inject constructor(
     private val accountRepository: AccountRepository,
     private val signerFactory: NostrSignerFactory,
     private val blossomUploader: BlossomUploader,
+    private val blossomAutoSave: BlossomAutoSave,
     private val profileRepository: ProfileRepository,
     private val pool: RelayPool,
 ) : ViewModel() {
@@ -83,6 +86,19 @@ class ProfileEditViewModel @Inject constructor(
                     alt = if (banner) "Uploading profile banner" else "Uploading profile picture",
                     extension = prepared.extension,
                 )
+
+                // Auto-save the Blossom link into the MEDIA app when the toggle is on.
+                runCatching {
+                    blossomAutoSave.saveIfEnabled(
+                        BlossomAutoSave.Tool.PROFILE,
+                        url,
+                        prepared.mime,
+                        prepared.extension,
+                        prepared.file.length(),
+                        if (banner) "profile-banner" else "profile-avatar",
+                        runCatching { BlossomClient.sha256Hex(prepared.file) }.getOrNull(),
+                    )
+                }
 
                 val existing = profileRepository.getProfile(signer.pubkey) ?: ProfileContent()
                 val updated = if (banner) existing.copy(banner = url) else existing.copy(picture = url)

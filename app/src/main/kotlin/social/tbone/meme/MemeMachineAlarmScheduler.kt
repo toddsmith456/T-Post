@@ -28,9 +28,15 @@ class MemeMachineAlarmScheduler @Inject constructor(
         get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     /**
-     * Computes the next pending slot time (tomorrow's first slot if today has
-     * none left) and arms the alarm. If the machine is disabled or the queue is
+     * Computes the next pending slot (today, or a day within the lookahead
+     * window) and arms the alarm. If the machine is disabled or the queue is
      * empty, the alarm is cancelled instead.
+     *
+     * Pending slots that are already past their fire time (the machine was off,
+     * the device was killed, the app is only waking up...) are still armed —
+     * the alarm fires immediately and [MemeMachineManager.runDueSlots] catches
+     * up on them. Silently skipping them was the old behaviour: the machine
+     * would hold a queue of pending slots while waiting for tomorrow.
      */
     suspend fun rescheduleNext() {
         val cfg = appSettings.memeMachineConfig.first()
@@ -40,29 +46,14 @@ class MemeMachineAlarmScheduler @Inject constructor(
 
         val zone = java.time.ZoneId.systemDefault()
         val nowMs = System.currentTimeMillis()
-
-        var nextTime: Long? = null
-        val today = java.time.LocalDate.now(zone)
-        val todaySlots = MemeMachine.slotsForDay(cfg, today, zone)
-        nextTime = todaySlots.firstOrNull { it.fireAtSec * 1000L > nowMs && it.key > (cfg.lastPostedSlotKey ?: "") }?.fireAtSec?.let { it * 1000L }
-        if (nextTime == null) {
-            // Try the next 2 days for the first slot that hasn't passed.
-            for (offset in 1..2) {
-                val day = today.plusDays(offset.toLong())
-                val slot = MemeMachine.slotsForDay(cfg, day, zone).firstOrNull()
-                if (slot != null) {
-                    nextTime = slot.fireAtSec * 1000L
-                    break
-                }
-            }
-        }
-        if (nextTime == null) return
-        schedule(nextTime!!)
+        val nextTime = MemeMachine.nextArmSlot(cfg, nowMs, zone)?.fireAtSec?.let { it * 1000L } ?: return
+        schedule(nextTime)
     }
 
     fun schedule(fireAtMillis: Long) {
-        if (fireAtMillis <= System.currentTimeMillis()) return
         val pi = pendingIntent(PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+        // A past target is armed for just now (clamped +5s) so the alarm can
+        // catch up the machine on an overdue slot instead of dropping it.
         val target = fireAtMillis.coerceAtLeast(System.currentTimeMillis() + 5_000L)
         try {
             if (canScheduleExact()) {

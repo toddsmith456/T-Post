@@ -23,7 +23,8 @@ class MemeMachineViewModel @Inject constructor(
 
     fun addImages(uris: List<Uri>) {
         viewModelScope.launch(Dispatchers.IO) {
-            manager.addImages(uris.filter { it != null })
+            if (uris.isEmpty()) return@launch
+            manager.addImages(uris)
         }
     }
 

@@ -123,7 +123,13 @@ fun MemeMachineScreen(
                 modifier = Modifier
                     .background(if (config.enabled) BonyColors.Accent else BonyColors.SurfaceAlt)
                     .appBorder(1.dp, if (config.enabled) BonyColors.Accent else BonyColors.Rule)
-                    .clickable { enabled = !enabled }
+                    .clickable {
+                        // Enable/disable applies immediately — flipping the local
+                        // var only moved the toggle until SAVE and, if the user
+                        // never pressed SAVE, left the alarm armed for a stale
+                        // machine that was supposed to be off (or vice versa).
+                        viewModel.saveConfig(config.copy(enabled = !config.enabled))
+                    }
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }

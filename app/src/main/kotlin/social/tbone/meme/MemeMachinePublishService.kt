@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
@@ -44,6 +45,15 @@ class MemeMachinePublishService : Service() {
             startForeground(NOTIF_ID, notif)
         }
 
+        // Keep the device awake for the upload/publish — Blossom uploads can
+        // take 10-30 s and an idle process would be suspended mid-write.
+        val wakeLock = runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TPost:MemeMachinePublish").apply {
+                acquire(2 * 60_000L)
+            }
+        }.getOrNull()
+
         serviceScope.launch {
             try {
                 if (mode == MODE_PUBLISH) {
@@ -55,6 +65,7 @@ class MemeMachinePublishService : Service() {
             } catch (t: Throwable) {
                 Timber.e(t, "meme-service: error handling mode=%s", mode)
             } finally {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 stopSelf(startId)
             }
         }

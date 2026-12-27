@@ -1,5 +1,6 @@
 package social.tbone.ui.settings
 
+import social.tbone.media.BlossomAutoSave
 import social.tbone.ui.theme.appBorder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +58,7 @@ fun BlossomSettingsScreen(
     val beaverMode by viewModel.blossomBeaverMode.collectAsStateWithLifecycle()
     val compress by viewModel.blossomCompress.collectAsStateWithLifecycle()
     val audioCompress by viewModel.blossomAudioCompress.collectAsStateWithLifecycle()
+    val autoSave by viewModel.blossomAutoSave.collectAsStateWithLifecycle()
     val syncState by viewModel.blossomSyncState.collectAsStateWithLifecycle()
     var customInput by remember { mutableStateOf("") }
     val sortedServers = servers.sorted()
@@ -280,6 +282,29 @@ fun BlossomSettingsScreen(
                 checked = audioCompress,
                 onCheckedChange = { viewModel.setBlossomAudioCompress(it) },
             )
+
+            Spacer(Modifier.height(16.dp))
+
+            // ── Auto-save links to the MEDIA app ───────────────────────────────
+            Text(
+                text = "auto-save links to media",
+                style = BonyType.body.copy(color = BonyColors.Text),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "when a tool below creates a Blossom link, that link is recorded in its own folder in the MEDIA app, so nothing the tool makes is lost.",
+                style = BonyType.metaDim.copy(color = BonyColors.TextMute),
+            )
+            Spacer(Modifier.height(12.dp))
+            BlossomAutoSave.Tool.entries.forEach { tool ->
+                ToggleRow(
+                    title = tool.folderName,
+                    description = "save every ${tool.folderName.lowercase()} Blossom link into the MEDIA app",
+                    checked = autoSave[tool.id] == true,
+                    onCheckedChange = { viewModel.setBlossomAutoSave(tool.id, it) },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
 
             Spacer(Modifier.height(16.dp))
 

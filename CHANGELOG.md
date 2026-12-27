@@ -4,6 +4,33 @@ All notable changes to T-Post are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] — 2026-12-26
+
+### Added
+- **Per-tool Blossom-link auto-save** (Settings → Blossom → *auto-save links to
+  media*): one toggle per tool that uploads a Blossom link — Outbox, Meme
+  Machine, Scheduled Notes, Facebook Bridge and the profile picture/banner —
+  saves every link the tool creates into its own folder in the MEDIA app.
+  Default off, per tool. Moves the existing gallery row into the folder
+  instead of duplicating it; the file still shows up under all files.
+  Desktop parity is a pending item (see the desktop parity report in the
+  release notes).
+- **Platform-coverage build gate**: a new check runs on PRs and every tagged
+  release and fails the build if a PR adds a new feature area that is neither
+  shared (`shared-core`) nor documented in `docs/platform-coverage.md` with a
+  logical reason that it is exclusive to a certain OS. The release is blocked
+  unless the feature is shared or justified.
+
+### Fixed
+- **Meme Machine** could silently drop today's overdue slots: the alarm arming
+  logic looked only at future slots, so a pending 8:30 slot when the machine
+  was off turned the alarm into a tomorrow-tomorrow re-check — the machine
+  waited for tomorrow instead of posting. The alarm now catches up on pending
+  slots (including overdue ones) and the FGS holds a partial wake lock so a
+  Blossom upload can't be suspended mid-write by the device sleeping.
+- The ON/OFF chip in the Meme Machine screen now applies immediately (it used
+  to only flip a local toggle until SAVE was pressed).
+
 ## [0.9.0] — 2026-12-24
 
 ### Added

@@ -25,6 +25,7 @@ import social.tbone.bridge.BridgeRelayPublisher
 import social.tbone.db.OutboxDao
 import social.tbone.db.OutboxPostEntity
 import social.tbone.db.OutboxStatus
+import social.tbone.media.BlossomAutoSave
 import social.tbone.media.blossom.BlossomClient
 import social.tbone.media.blossom.BlossomUploader
 import social.tbone.nostr.UnsignedEvent
@@ -48,6 +49,7 @@ class OutboxWorker(
         fun relayPublisher(): BridgeRelayPublisher
         fun appSettings(): AppSettings
         fun appLockManager(): AppLockManager
+        fun blossomAutoSave(): BlossomAutoSave
     }
 
     override suspend fun doWork(): Result = workMutex.withLock {
@@ -64,6 +66,7 @@ class OutboxWorker(
         val signerFactory = entryPoint.signerFactory()
         val blossomUploader = entryPoint.blossomUploader()
         val relayPublisher = entryPoint.relayPublisher()
+        val blossomAutoSave = entryPoint.blossomAutoSave()
 
         // Scope this run to what its constraint and input allow: the CONNECTED
         // work must never touch "Wi-Fi only" posts, and "Send Now" targets one
@@ -156,6 +159,19 @@ class OutboxWorker(
                                 uploadedSha256 = sha256,
                             ),
                         )
+                        // Auto-save the Blossom link into the MEDIA app when the toggle is on.
+                        // Never let a MEDIA-recording failure turn into a failed send.
+                        runCatching {
+                            blossomAutoSave.saveIfEnabled(
+                                BlossomAutoSave.Tool.OUTBOX,
+                                url,
+                                att.mimeType,
+                                file.extension.ifBlank { "bin" },
+                                att.sizeBytes,
+                                File(att.localFilePath).name,
+                                sha256,
+                            )
+                        }
                     } catch (e: Exception) {
                         Timber.w(e, "Outbox Blossom upload failed for post %d", post.id)
                         dao.updatePost(

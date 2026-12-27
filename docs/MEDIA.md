@@ -134,3 +134,18 @@ the table with the rest of the database.
   and loses its `sefd`/EXIF/XMP items — and re-containerised for video), so
   location data never leaves the device.
 - The gallery index never leaves the device either — it is local Room data.
+
+## Saving tool links into the MEDIA app (auto-save)
+
+Settings → Blossom has a toggle per tool. When a tool creates a Blossom link
+(Outbox, Meme Machine, Scheduled Notes, Facebook Bridge, profile avatar/
+banner), the link is saved into a folder in the MEDIA gallery so nothing the
+tool makes gets lost.
+
+- Folders are named after the tool ("Outbox", "Meme Machine", …).
+- Auto-save is off by default, per tool.
+- If a tool already saved the link elsewhere in the gallery, auto-save just
+  moves the row into the folder. If it hadn't, auto-save adds it.
+- Auto-save never breaks the tool: if saving fails, the post still goes out.
+- Desktop: this is wired up on the Android app only for now — desktop's media
+  gallery exists but the auto-save toggles are a pending parity item.
